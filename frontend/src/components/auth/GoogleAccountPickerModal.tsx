@@ -11,15 +11,15 @@ interface GoogleAccountPickerModalProps {
 
 const PRESET_ACCOUNTS = [
   {
-    name: 'Durgesh Salunkhe',
-    email: 'durgeshsalunkheetd@gmail.com',
-    avatar: 'D',
+    name: 'Demo Student',
+    email: 'student@gmail.com',
+    avatar: 'S',
     color: 'from-blue-600 to-indigo-600',
   },
   {
-    name: 'Durgesh Patil',
-    email: 'durgesh.patil@gmail.com',
-    avatar: 'D',
+    name: 'Guest Learner',
+    email: 'guest.learner@gmail.com',
+    avatar: 'G',
     color: 'from-violet-600 to-purple-600',
   },
 ];
