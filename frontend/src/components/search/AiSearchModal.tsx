@@ -373,7 +373,7 @@ export function AiSearchModal({
                     className="p-3 rounded-2xl bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.06] text-left text-xs text-slate-300 hover:text-white transition-all flex items-center justify-between group"
                   >
                     <span className="truncate">{topic}</span>
-                    <ArrowRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-violet-400 group-hover:translate-x-0.5 transition-all shrink-0" />
+                    <ArrowRight className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover:text-violet-600 dark:group-hover:text-violet-400 group-hover:translate-x-0.5 transition-all shrink-0" />
                   </button>
                 ))}
               </div>
@@ -402,18 +402,21 @@ export function AiSearchModal({
         </div>
 
         {/* Footer */}
-        <div className="p-3 px-5 border-t border-[var(--border-card)] bg-[var(--bg-elevated)] flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-          <div className="flex items-center gap-2">
-            <span>Press</span>
-            <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-card)] text-[10px] text-[var(--text-primary)] font-mono">
-              Enter
-            </kbd>
-            <span>to search</span>
-            <span className="mx-1">•</span>
-            <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-card)] text-[10px] text-[var(--text-primary)] font-mono">
-              Esc
-            </kbd>
-            <span>to close</span>
+        <div className="p-3 px-5 border-t border-[var(--border-card)] bg-[var(--bg-elevated)] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="flex items-center gap-1.5">
+              <span>Press</span>
+              <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-card)] text-[10px] text-[var(--text-primary)] font-mono">
+                Enter
+              </kbd>
+              <span>to search</span>
+            </span>
+            <span className="flex items-center gap-1.5">
+              <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-card)] text-[10px] text-[var(--text-primary)] font-mono">
+                Esc
+              </kbd>
+              <span>to close</span>
+            </span>
           </div>
 
           <button

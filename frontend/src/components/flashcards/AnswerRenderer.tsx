@@ -25,7 +25,7 @@ export function AnswerRenderer({ answer, className = "" }: AnswerRendererProps) 
 
   // Otherwise render structured blocks
   return (
-    <div className={`space-y-2.5 text-xs sm:text-sm leading-relaxed text-white font-normal ${className}`} style={{ color: "#ffffff" }}>
+    <div className={`space-y-2.5 text-xs sm:text-sm leading-relaxed text-[var(--text-primary)] font-normal ${className}`}>
       {lines.map((line, idx) => {
         const trimmed = line.trim();
         if (!trimmed) {
@@ -37,8 +37,8 @@ export function AnswerRenderer({ answer, className = "" }: AnswerRendererProps) 
           const content = trimmed.replace(/^[•\-]\s*/, "");
           return (
             <div key={idx} className="flex items-start gap-2 pl-1">
-              <span className="text-emerald-400 font-bold text-sm leading-tight shrink-0">•</span>
-              <div className="flex-1 text-slate-100">{renderFormattedInlineText(content)}</div>
+              <span className="text-emerald-600 dark:text-emerald-400 font-bold text-sm leading-tight shrink-0">•</span>
+              <div className="flex-1 text-[var(--text-primary)]">{renderFormattedInlineText(content)}</div>
             </div>
           );
         }
@@ -50,17 +50,17 @@ export function AnswerRenderer({ answer, className = "" }: AnswerRendererProps) 
           const stepContent = stepMatch[4];
           return (
             <div key={idx} className="flex items-start gap-2.5 pl-0.5">
-              <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-500/40 text-[11px] font-mono font-bold text-emerald-300 shrink-0 mt-0.5">
+              <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-500/40 text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-300 shrink-0 mt-0.5">
                 {stepNum}
               </span>
-              <div className="flex-1 text-slate-100">{renderFormattedInlineText(stepContent)}</div>
+              <div className="flex-1 text-[var(--text-primary)]">{renderFormattedInlineText(stepContent)}</div>
             </div>
           );
         }
 
         // Standard paragraph
         return (
-          <p key={idx} className="text-slate-100 font-normal">
+          <p key={idx} className="text-[var(--text-primary)] font-normal">
             {renderFormattedInlineText(trimmed)}
           </p>
         );
@@ -102,9 +102,9 @@ function renderMarkdownTable(lines: string[], className: string) {
   }
 
   return (
-    <div className={`space-y-3 ${className}`} style={{ color: "#ffffff" }}>
+    <div className={`space-y-3 text-[var(--text-primary)] ${className}`}>
       {nonTableBlocks.length > 0 && (
-        <div className="space-y-1.5 text-xs sm:text-sm text-slate-200">
+        <div className="space-y-1.5 text-xs sm:text-sm text-[var(--text-secondary)]">
           {nonTableBlocks.map((b, i) => (
             <p key={i}>{renderFormattedInlineText(b)}</p>
           ))}
@@ -112,15 +112,15 @@ function renderMarkdownTable(lines: string[], className: string) {
       )}
 
       {/* Comparison Grid Table */}
-      <div className="w-full overflow-x-auto rounded-xl border border-white/15 bg-black/30 backdrop-blur-md shadow-lg">
+      <div className="w-full overflow-x-auto rounded-xl border border-[var(--border-card)] bg-[var(--bg-elevated)] shadow-lg">
         <table className="w-full text-left text-xs sm:text-sm border-collapse">
           {headerRow.length > 0 && (
             <thead>
-              <tr className="bg-emerald-950/40 border-b border-white/15">
+              <tr className="bg-emerald-500/15 dark:bg-emerald-950/40 border-b border-[var(--border-card)]">
                 {headerRow.map((h, i) => (
                   <th
                     key={i}
-                    className="p-2 sm:p-2.5 font-bold text-emerald-300 border-r border-white/10 last:border-r-0 tracking-wide"
+                    className="p-2 sm:p-2.5 font-bold text-emerald-700 dark:text-emerald-300 border-r border-[var(--border-card)] last:border-r-0 tracking-wide"
                   >
                     {renderFormattedInlineText(h)}
                   </th>
@@ -128,16 +128,16 @@ function renderMarkdownTable(lines: string[], className: string) {
               </tr>
             </thead>
           )}
-          <tbody className="divide-y divide-white/10">
+          <tbody className="divide-y divide-[var(--border-card)]">
             {tableRows.map((row, rIdx) => (
               <tr
                 key={rIdx}
-                className={rIdx % 2 === 0 ? "bg-white/[0.02]" : "bg-white/[0.05] hover:bg-white/[0.08]"}
+                className={rIdx % 2 === 0 ? "bg-[var(--bg-card)]" : "bg-[var(--bg-elevated)]"}
               >
                 {row.map((cell, cIdx) => (
                   <td
                     key={cIdx}
-                    className="p-2 sm:p-2.5 text-slate-100 border-r border-white/10 last:border-r-0 align-top leading-relaxed"
+                    className="p-2 sm:p-2.5 text-[var(--text-primary)] border-r border-[var(--border-card)] last:border-r-0 align-top leading-relaxed"
                   >
                     {renderFormattedInlineText(cell)}
                   </td>
@@ -163,7 +163,7 @@ function renderFormattedInlineText(text: string) {
         if (part.startsWith("**") && part.endsWith("**")) {
           const boldText = part.slice(2, -2);
           return (
-            <strong key={index} className="font-bold text-white text-emerald-200">
+            <strong key={index} className="font-bold text-emerald-700 dark:text-emerald-200">
               {boldText}
             </strong>
           );
@@ -174,7 +174,7 @@ function renderFormattedInlineText(text: string) {
         if (colonMatch && !part.includes("http")) {
           return (
             <React.Fragment key={index}>
-              <span className="font-semibold text-emerald-300 mr-1">{colonMatch[1]}</span>
+              <span className="font-semibold text-emerald-700 dark:text-emerald-300 mr-1">{colonMatch[1]}</span>
               <span>{colonMatch[2]}</span>
             </React.Fragment>
           );

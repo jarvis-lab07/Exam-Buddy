@@ -73,13 +73,10 @@ export function Flashcard3D({ card, onRate }: Flashcard3DProps) {
         }`}
       >
         {/* ================= FRONT SIDE ================= */}
-        <div 
-          className="absolute inset-0 w-full h-full backface-hidden p-6 sm:p-8 rounded-3xl border border-white/[0.12] bg-gradient-to-b from-[#151627] to-[#0E0F1A] shadow-2xl flex flex-col justify-between space-y-4"
-          style={{ color: "#ffffff" }}
-        >
+        <div className="absolute inset-0 w-full h-full backface-hidden p-6 sm:p-8 rounded-3xl border border-[var(--border-card)] bg-[var(--bg-card)] dark:bg-gradient-to-b dark:from-[#151627] dark:to-[#0E0F1A] text-[var(--text-primary)] shadow-2xl flex flex-col justify-between space-y-4">
           {/* Front Header */}
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span
                 className="px-2.5 py-1 rounded-lg text-xs font-bold"
                 style={{
@@ -90,12 +87,12 @@ export function Flashcard3D({ card, onRate }: Flashcard3DProps) {
                 {card.subjectCode}
               </span>
               {card.companyTag && (
-                <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-[11px] font-bold text-amber-300 flex items-center gap-1 shadow-sm">
+                <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-[11px] font-bold text-amber-700 dark:text-amber-300 flex items-center gap-1 shadow-sm">
                   🏢 {card.companyTag}
                 </span>
               )}
               {card.unitTitle && (
-                <span className="text-xs text-[#9B99B5] font-medium hidden sm:inline-block">
+                <span className="text-xs text-[var(--text-muted)] font-medium hidden sm:inline-block">
                   {card.unitTitle}
                 </span>
               )}
@@ -103,7 +100,7 @@ export function Flashcard3D({ card, onRate }: Flashcard3DProps) {
 
             <div className="flex items-center gap-2">
               {getDifficultyBadge(card.difficulty)}
-              <span className="text-[11px] text-slate-500 font-mono">
+              <span className="text-[11px] text-[var(--text-muted)] font-mono">
                 {card.deckType === "mistake-notebook" ? "🔥 Weak Spot" : "High-Yield"}
               </span>
             </div>
@@ -111,14 +108,11 @@ export function Flashcard3D({ card, onRate }: Flashcard3DProps) {
 
           {/* Front Body: Question */}
           <div className="flex-1 flex flex-col justify-center my-auto py-4 space-y-3">
-            <span className="text-[11px] font-mono uppercase tracking-wider text-violet-400 font-semibold flex items-center gap-1.5">
+            <span className="text-[11px] font-mono uppercase tracking-wider text-violet-600 dark:text-violet-400 font-semibold flex items-center gap-1.5">
               <HelpCircle className="w-3.5 h-3.5" />
               Exam Recall Question
             </span>
-            <h2 
-              className="text-lg sm:text-xl font-bold text-white !text-white leading-relaxed"
-              style={{ color: "#ffffff" }}
-            >
+            <h2 className="text-lg sm:text-xl font-bold text-[var(--text-primary)] leading-relaxed">
               {card.question}
             </h2>
 
@@ -132,14 +126,14 @@ export function Flashcard3D({ card, onRate }: Flashcard3DProps) {
                 className="pt-2"
               >
                 {showHint ? (
-                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-200 flex items-start gap-2">
-                    <Lightbulb className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                    <Lightbulb className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                     <span>{card.hint}</span>
                   </div>
                 ) : (
                   <button
                     type="button"
-                    className="text-xs text-amber-400/80 hover:text-amber-300 flex items-center gap-1.5 transition-colors"
+                    className="text-xs text-amber-700 dark:text-amber-400/90 hover:text-amber-600 dark:hover:text-amber-300 flex items-center gap-1.5 transition-colors"
                   >
                     <Lightbulb className="w-3.5 h-3.5" />
                     <span>Need a hint? Click to reveal</span>
@@ -150,23 +144,20 @@ export function Flashcard3D({ card, onRate }: Flashcard3DProps) {
           </div>
 
           {/* Front Footer */}
-          <div className="pt-3 border-t border-white/[0.06] flex items-center justify-between text-xs text-slate-400">
+          <div className="pt-3 border-t border-[var(--border-card)] flex items-center justify-between text-xs text-[var(--text-muted)]">
             <span className="flex items-center gap-1.5">
-              <RotateCw className="w-3.5 h-3.5 text-violet-400" />
+              <RotateCw className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
               Click card to reveal answer
             </span>
-            <span className="font-mono text-[11px] text-slate-500">Spacebar ␣</span>
+            <span className="font-mono text-[11px] text-[var(--text-muted)]">Spacebar ␣</span>
           </div>
         </div>
 
         {/* ================= BACK SIDE ================= */}
-        <div 
-          className="absolute inset-0 w-full h-full backface-hidden rotate-y-180 p-6 sm:p-8 rounded-3xl border border-violet-500/30 bg-gradient-to-b from-[#181932] to-[#101121] shadow-2xl flex flex-col justify-between space-y-4 overflow-y-auto"
-          style={{ color: "#ffffff" }}
-        >
+        <div className="absolute inset-0 w-full h-full backface-hidden rotate-y-180 p-6 sm:p-8 rounded-3xl border border-violet-500/30 bg-[var(--bg-card)] dark:bg-gradient-to-b dark:from-[#181932] dark:to-[#101121] text-[var(--text-primary)] shadow-2xl flex flex-col justify-between space-y-4 overflow-y-auto">
           {/* Back Header */}
-          <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-card)] pb-3">
+            <div className="flex flex-wrap items-center gap-2">
               <span
                 className="px-2.5 py-1 rounded-lg text-xs font-bold"
                 style={{
@@ -177,12 +168,12 @@ export function Flashcard3D({ card, onRate }: Flashcard3DProps) {
                 {card.subjectCode}
               </span>
               {card.companyTag && (
-                <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-[11px] font-bold text-amber-300 flex items-center gap-1">
+                <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-[11px] font-bold text-amber-700 dark:text-amber-300 flex items-center gap-1">
                   🏢 {card.companyTag}
                 </span>
               )}
-              <span className="text-xs font-semibold text-emerald-400 flex items-center gap-1">
-                <CheckCircle2 className="w-3.5 h-3.5" /> Answer & Model Proof
+              <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5" /> Answer &amp; Model Proof
               </span>
             </div>
 
@@ -192,7 +183,7 @@ export function Flashcard3D({ card, onRate }: Flashcard3DProps) {
                 e.stopPropagation();
                 setIsFlipped(false);
               }}
-              className="p-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-slate-300 text-xs flex items-center gap-1 transition-colors"
+              className="p-1.5 rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--border-card)] text-[var(--text-secondary)] text-xs flex items-center gap-1 transition-colors"
             >
               <RotateCw className="w-3 h-3" /> Flip back
             </button>
@@ -204,25 +195,25 @@ export function Flashcard3D({ card, onRate }: Flashcard3DProps) {
 
             {/* Formula Block */}
             {card.formula && (
-              <div className="p-2.5 rounded-xl bg-black/40 border border-cyan-500/30 text-xs font-mono text-cyan-300">
-                <span className="text-[10px] text-cyan-400 font-bold block mb-0.5">Key Formula:</span>
+              <div className="p-2.5 rounded-xl bg-[var(--bg-elevated)] border border-cyan-500/30 text-xs font-mono text-cyan-700 dark:text-cyan-300">
+                <span className="text-[10px] text-cyan-700 dark:text-cyan-400 font-bold block mb-0.5">Key Formula:</span>
                 {card.formula}
               </div>
             )}
 
             {/* Code Snippet */}
             {card.codeSnippet && (
-              <pre className="p-3 rounded-xl bg-[#090A14] border border-white/[0.08] text-xs font-mono text-violet-300 overflow-x-auto">
+              <pre className="always-dark p-3 rounded-xl bg-[#090A14] border border-white/[0.08] text-xs font-mono text-violet-300 overflow-x-auto">
                 {card.codeSnippet}
               </pre>
             )}
 
             {/* Exam Tip */}
             {card.examTip && (
-              <div className="p-3 rounded-xl bg-violet-600/10 border border-violet-500/20 text-xs text-violet-200 flex items-start gap-2">
-                <Zap className="w-4 h-4 text-violet-400 shrink-0 mt-0.5" />
+              <div className="p-3 rounded-xl bg-violet-600/10 border border-violet-500/20 text-xs text-violet-900 dark:text-violet-200 flex items-start gap-2">
+                <Zap className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0 mt-0.5" />
                 <div>
-                  <span className="font-bold text-violet-300">Exam Marking Tip: </span>
+                  <span className="font-bold text-violet-700 dark:text-violet-300">Exam Marking Tip: </span>
                   {card.examTip}
                 </div>
               </div>
@@ -230,8 +221,8 @@ export function Flashcard3D({ card, onRate }: Flashcard3DProps) {
           </div>
 
           {/* Back Footer: SM-2 Spaced Repetition Rating Buttons */}
-          <div className="pt-3 border-t border-white/[0.08] space-y-2">
-            <p className="text-[11px] text-center text-slate-400 font-medium">
+          <div className="pt-3 border-t border-[var(--border-card)] space-y-2">
+            <p className="text-[11px] text-center text-[var(--text-muted)] font-medium">
               How well did you know this concept? (SM-2 Spaced Repetition)
             </p>
 
@@ -239,36 +230,36 @@ export function Flashcard3D({ card, onRate }: Flashcard3DProps) {
               <button
                 type="button"
                 onClick={(e) => handleRate(e, "again")}
-                className="py-2 px-1 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-semibold text-center transition-colors"
+                className="py-2 px-1 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs font-semibold text-center transition-colors"
               >
-                <span className="block text-[10px] text-rose-400/80">&lt; 10 min</span>
+                <span className="block text-[10px] text-rose-600 dark:text-rose-400/90">&lt; 10 min</span>
                 <span>Again</span>
               </button>
 
               <button
                 type="button"
                 onClick={(e) => handleRate(e, "hard")}
-                className="py-2 px-1 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs font-semibold text-center transition-colors"
+                className="py-2 px-1 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs font-semibold text-center transition-colors"
               >
-                <span className="block text-[10px] text-amber-400/80">1 Day</span>
+                <span className="block text-[10px] text-amber-700 dark:text-amber-400/90">1 Day</span>
                 <span>Hard</span>
               </button>
 
               <button
                 type="button"
                 onClick={(e) => handleRate(e, "good")}
-                className="py-2 px-1 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-300 text-xs font-semibold text-center transition-colors"
+                className="py-2 px-1 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-700 dark:text-indigo-300 text-xs font-semibold text-center transition-colors"
               >
-                <span className="block text-[10px] text-indigo-400/80">3 Days</span>
+                <span className="block text-[10px] text-indigo-600 dark:text-indigo-400/90">3 Days</span>
                 <span>Good</span>
               </button>
 
               <button
                 type="button"
                 onClick={(e) => handleRate(e, "easy")}
-                className="py-2 px-1 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-semibold text-center transition-colors"
+                className="py-2 px-1 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs font-semibold text-center transition-colors"
               >
-                <span className="block text-[10px] text-emerald-400/80">7 Days</span>
+                <span className="block text-[10px] text-emerald-700 dark:text-emerald-400/90">7 Days</span>
                 <span>Easy</span>
               </button>
             </div>

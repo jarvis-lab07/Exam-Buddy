@@ -74,7 +74,7 @@ function renderMarkdown(text: string, onCopyCode?: (code: string) => void): Reac
       }
       const rawCode = codeLines.join("\n");
       nodes.push(
-        <div key={`code-${i}`} className="my-3.5 rounded-xl overflow-hidden border border-[var(--border-card)] bg-[#111322] dark:bg-[#0c0d18] shadow-sm">
+        <div key={`code-${i}`} className="always-dark my-3.5 rounded-xl overflow-hidden border border-[var(--border-card)] bg-[#111322] dark:bg-[#0c0d18] shadow-sm">
           <div className="flex items-center justify-between px-3.5 py-1.5 bg-black/40 border-b border-white/[0.08] text-[11px] text-slate-300 font-mono">
             <span className="uppercase tracking-wider font-semibold text-violet-400">{lang || "code"}</span>
             {onCopyCode && (
@@ -979,9 +979,9 @@ function ChatContent() {
               <div className="w-8 h-8 rounded-xl bg-violet-600/20 text-violet-400 border border-violet-500/30 flex items-center justify-center shrink-0">
                 <Sparkles className="w-4 h-4 animate-pulse" />
               </div>
-              <div className="rounded-2xl px-4 py-3 bg-[var(--bg-card)] border border-[var(--border-card)] flex items-center gap-2 text-xs text-slate-400 rounded-tl-xs">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-400" />
-                <span>Searching syllabus notes & generating response...</span>
+              <div className="rounded-2xl px-4 py-3 bg-[var(--bg-card)] border border-[var(--border-card)] flex items-center gap-2 text-xs text-[var(--text-muted)] rounded-tl-xs">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-500 dark:text-violet-400" />
+                <span>Searching syllabus notes &amp; generating response...</span>
               </div>
             </div>
           )}
@@ -996,16 +996,14 @@ function ChatContent() {
           {/* Capsule Input Container */}
           <div className="rounded-2xl border border-[var(--border-card)] bg-[var(--bg-elevated)] shadow-xl p-2.5 transition-all focus-within:border-violet-500/50 focus-within:ring-2 focus-within:ring-violet-500/10">
             {/* Active Mode Pills bar inside input */}
-            <div className="flex items-center gap-1.5 px-2 pb-1.5 text-[10px] text-[var(--text-muted)] border-b border-[var(--border-subtle)] overflow-x-auto no-scrollbar">
-              <span className="font-semibold text-violet-600 dark:text-violet-400 flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 pb-1.5 text-[10px] text-[var(--text-muted)] border-b border-[var(--border-subtle)]">
+              <span className="font-semibold text-violet-700 dark:text-violet-400 flex items-center gap-1">
                 <ScopeIcon className="w-3 h-3" />
                 {SCOPE_LABELS[activeScope].label}
               </span>
-              <span className="text-[var(--text-muted)] opacity-40">•</span>
-              <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+              <span className="text-emerald-700 dark:text-emerald-400 font-medium">
                 {LEVEL_LABELS[explanationLevel].label}
               </span>
-              <span className="text-[var(--text-muted)] opacity-40">•</span>
               <span className="text-[var(--text-muted)] truncate max-w-[140px]">
                 {selectedSubject === "all" ? "All Subjects" : selectedSubject}
               </span>
@@ -1071,7 +1069,7 @@ export default function ChatPage() {
   return (
     <Suspense
       fallback={
-        <div className="p-12 text-center text-slate-400 text-sm flex flex-col items-center gap-3">
+        <div className="p-12 text-center text-[var(--text-muted)] text-sm flex flex-col items-center gap-3">
           <Loader2 className="w-6 h-6 animate-spin text-violet-400" />
           <span>Loading AI Tutor...</span>
         </div>

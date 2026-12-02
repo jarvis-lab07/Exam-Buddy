@@ -624,8 +624,11 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
                 <FileText className="w-6 h-6" />
               </div>
               <div>
-                <p className="text-sm font-bold text-white truncate max-w-xs">{currentFileName}</p>
-                <p className="text-xs text-slate-400">{currentFileSize} • {selectedCategory}</p>
+                <p className="text-sm font-bold text-[var(--text-primary)] truncate max-w-xs">{currentFileName}</p>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[var(--text-muted)]">
+                  <span>{currentFileSize}</span>
+                  <span>{selectedCategory}</span>
+                </div>
               </div>
             </div>
 
@@ -653,28 +656,28 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
           {/* 4 Pipeline Stages */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 text-xs">
             <div className={`p-2.5 rounded-xl border flex items-center gap-2 ${
-              progress >= 25 ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300" : "bg-white/[0.02] border-white/[0.05] text-slate-500"
+              progress >= 25 ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300" : "bg-[var(--bg-elevated)] border-[var(--border-card)] text-[var(--text-muted)]"
             }`}>
               <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
               <span className="text-[11px] font-medium">1. Cloud Upload</span>
             </div>
 
             <div className={`p-2.5 rounded-xl border flex items-center gap-2 ${
-              progress >= 50 ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300" : "bg-white/[0.02] border-white/[0.05] text-slate-500"
+              progress >= 50 ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300" : "bg-[var(--bg-elevated)] border-[var(--border-card)] text-[var(--text-muted)]"
             }`}>
               <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-              <span className="text-[11px] font-medium">2. OCR & Text</span>
+              <span className="text-[11px] font-medium">2. OCR &amp; Text</span>
             </div>
 
             <div className={`p-2.5 rounded-xl border flex items-center gap-2 ${
-              progress >= 75 ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300" : "bg-white/[0.02] border-white/[0.05] text-slate-500"
+              progress >= 75 ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300" : "bg-[var(--bg-elevated)] border-[var(--border-card)] text-[var(--text-muted)]"
             }`}>
               <Cpu className="w-3.5 h-3.5 shrink-0" />
               <span className="text-[11px] font-medium">3. Vectorizing</span>
             </div>
 
             <div className={`p-2.5 rounded-xl border flex items-center gap-2 ${
-              progress >= 100 ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300" : "bg-white/[0.02] border-white/[0.05] text-slate-500"
+              progress >= 100 ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300" : "bg-[var(--bg-elevated)] border-[var(--border-card)] text-[var(--text-muted)]"
             }`}>
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
               <span className="text-[11px] font-medium">4. Indexed</span>
@@ -685,7 +688,7 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
 
       {/* DETECTED TIMETABLE & BRANCH PLANNER GENERATOR BANNER */}
       {detectedTimetable && (
-        <div className="p-5 bg-gradient-to-r from-violet-950/90 via-indigo-950/90 to-purple-950/90 border border-violet-500/50 rounded-2xl space-y-4 animate-in zoom-in-95 duration-200 shadow-2xl">
+        <div className="always-dark p-5 bg-gradient-to-r from-violet-950/90 via-indigo-950/90 to-purple-950/90 border border-violet-500/50 rounded-2xl space-y-4 animate-in zoom-in-95 duration-200 shadow-2xl">
           <div className="flex items-center justify-between border-b border-white/10 pb-3">
             <div className="flex items-center gap-3">
               <div className="p-2.5 bg-gradient-to-br from-violet-600 to-indigo-600 rounded-2xl text-white shadow-lg shadow-violet-500/30">

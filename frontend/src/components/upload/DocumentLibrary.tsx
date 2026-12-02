@@ -211,17 +211,12 @@ export function DocumentLibrary({ documents, onDeleteDocument }: DocumentLibrary
               </div>
 
               {/* Meta details & Tags */}
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)] pt-1 border-t border-[var(--border-card)]">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-muted)] pt-1 border-t border-[var(--border-card)]">
                 <span>{doc.fileSize}</span>
-                <span>•</span>
                 <span>{doc.pages} pages</span>
-                <span>•</span>
                 <span>{doc.uploadDate}</span>
                 {Boolean((doc as any).driveUrl) && (
-                  <>
-                    <span>•</span>
-                    <span className="text-blue-400 font-medium">Personal Cloud (0 MB Server)</span>
-                  </>
+                  <span className="text-blue-700 dark:text-blue-400 font-medium">Personal Cloud (0 MB Server)</span>
                 )}
               </div>
 
@@ -230,7 +225,7 @@ export function DocumentLibrary({ documents, onDeleteDocument }: DocumentLibrary
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <Link
                     href={`/chat?subject=${doc.subjectId}&q=Explain key concepts from ${encodeURIComponent(doc.title)}`}
-                    className="h-7 px-2.5 rounded-lg bg-violet-600/20 hover:bg-violet-600/30 text-violet-300 border border-violet-500/30 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                    className="h-7 px-2.5 rounded-lg bg-violet-600/20 hover:bg-violet-600/30 text-violet-700 dark:text-violet-300 border border-violet-500/30 text-xs font-semibold flex items-center gap-1.5 transition-colors"
                   >
                     <Bot className="w-3.5 h-3.5" />
                     <span>Ask AI</span>
@@ -238,7 +233,7 @@ export function DocumentLibrary({ documents, onDeleteDocument }: DocumentLibrary
 
                   <Link
                     href={`/flashcards?filterSubject=${doc.subjectId}`}
-                    className="h-7 px-2.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                    className="h-7 px-2.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30 text-xs font-semibold flex items-center gap-1.5 transition-colors"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
                     <span>Viva Cards</span>
@@ -289,7 +284,7 @@ export function DocumentLibrary({ documents, onDeleteDocument }: DocumentLibrary
                 <button
                   type="button"
                   onClick={() => onDeleteDocument(doc.id)}
-                  className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                  className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
                   title="Delete Document"
                 >
                   <Trash2 className="w-4 h-4" />

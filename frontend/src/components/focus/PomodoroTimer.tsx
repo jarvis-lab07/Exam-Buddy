@@ -412,16 +412,16 @@ export function PomodoroTimer({ size = "full" }: PomodoroTimerProps) {
           </button>
         </div>
 
-        <div className="flex items-center justify-between text-[10px] pt-1 border-t border-white/[0.05]">
-          <span className="flex items-center gap-1 text-[#9B99B5]">
-            <Flame className="w-3 h-3 text-amber-400" />
+        <div className="flex items-center justify-between text-[10px] pt-1 border-t border-[var(--border-card)]">
+          <span className="flex items-center gap-1 text-[var(--text-secondary)]">
+            <Flame className="w-3 h-3 text-amber-600 dark:text-amber-400" />
             {session.todayTotalFocusMinutes}m today
           </span>
           <button
             onClick={() => setChimeEnabled((v) => !v)}
             className={cn(
-              "p-1 rounded hover:bg-white/[0.06] transition-colors",
-              chimeEnabled ? "text-emerald-400" : "text-[#5A5875]"
+              "p-1 rounded hover:bg-[var(--bg-elevated)] transition-colors",
+              chimeEnabled ? "text-emerald-600 dark:text-emerald-400" : "text-[var(--text-muted)]"
             )}
             title={chimeEnabled ? "Mute chime" : "Enable chime"}
           >
@@ -558,7 +558,7 @@ export function PomodoroTimer({ size = "full" }: PomodoroTimerProps) {
       {/* Duration preset pills */}
       <div className="w-full space-y-1.5">
         <div className="flex items-center justify-between">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-[#5A5875]">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
             Presets
           </span>
           <button
@@ -566,8 +566,8 @@ export function PomodoroTimer({ size = "full" }: PomodoroTimerProps) {
             className={cn(
               "flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-md transition-colors",
               showSettings
-                ? "bg-white/[0.08] text-white"
-                : "text-[#9B99B5] hover:text-white hover:bg-white/[0.05]"
+                ? "bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
             )}
           >
             <Settings2 className="w-3 h-3" />
@@ -584,7 +584,7 @@ export function PomodoroTimer({ size = "full" }: PomodoroTimerProps) {
                 (session.mode === mm.presetMin &&
                   Math.floor(totalSecondsForMode(session.mode) / 60) === mins)
                   ? mm.accentClass
-                  : "bg-white/[0.03] text-[#9B99B5] hover:text-white border-white/[0.06] hover:border-white/[0.12]"
+                  : "bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-card)] hover:border-[var(--border-hover)]"
               )}
             >
               {mins}m
@@ -657,7 +657,7 @@ export function PomodoroTimer({ size = "full" }: PomodoroTimerProps) {
       <div className="flex items-center gap-3">
         <button
           onClick={resetTimer}
-          className="flex items-center justify-center w-8 h-8 rounded-full bg-[#1A1A2E] hover:bg-white/[0.06] border border-white/[0.06] text-[#9B99B5] hover:text-white transition-colors"
+          className="flex items-center justify-center w-8 h-8 rounded-full bg-[var(--bg-card)] hover:bg-[var(--bg-elevated)] border border-[var(--border-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
           title="Reset timer"
         >
           <RotateCcw className="w-3.5 h-3.5" />
@@ -678,7 +678,7 @@ export function PomodoroTimer({ size = "full" }: PomodoroTimerProps) {
         </button>
         <button
           onClick={skipPhase}
-          className="flex items-center justify-center w-8 h-8 rounded-full bg-[#1A1A2E] hover:bg-white/[0.06] border border-white/[0.06] text-[#9B99B5] hover:text-white transition-colors"
+          className="flex items-center justify-center w-8 h-8 rounded-full bg-[var(--bg-card)] hover:bg-[var(--bg-elevated)] border border-[var(--border-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
           title="Skip phase"
         >
           <SkipForward className="w-3.5 h-3.5" />
@@ -688,8 +688,8 @@ export function PomodoroTimer({ size = "full" }: PomodoroTimerProps) {
           className={cn(
             "flex items-center justify-center w-8 h-8 rounded-full border transition-colors",
             chimeEnabled
-              ? "bg-emerald-500/10 border-emerald-500/25 text-emerald-400"
-              : "bg-[#1A1A2E] border-white/[0.06] text-[#5A5875] hover:text-white"
+              ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-700 dark:text-emerald-400"
+              : "bg-[var(--bg-card)] border-[var(--border-card)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           )}
           title={chimeEnabled ? "Mute chime" : "Enable chime"}
         >

@@ -115,7 +115,7 @@ export function GoogleAccountPickerModal({
                       </div>
                     </div>
 
-                    <ArrowRight className="w-4 h-4 text-slate-500 group-hover:text-indigo-400 group-hover:translate-x-1 transition-all" />
+                    <ArrowRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-indigo-600 dark:group-hover:text-indigo-400 group-hover:translate-x-1 transition-all" />
                   </button>
                 ))}
               </div>
@@ -184,8 +184,8 @@ export function GoogleAccountPickerModal({
         </div>
 
         {/* Footer */}
-        <div className="p-3 bg-white/[0.02] border-t border-white/[0.06] text-center text-[10px] text-slate-500 flex items-center justify-center gap-1.5">
-          <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+        <div className="p-3 bg-[var(--bg-elevated)] border-t border-[var(--border-card)] text-center text-[10px] text-[var(--text-muted)] flex items-center justify-center gap-1.5">
+          <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
           <span>Protected by Google OAuth 2.0 Secure Authentication</span>
         </div>
       </div>

@@ -237,9 +237,9 @@ function FlashcardsContent() {
             <GraduationCap className="w-6 h-6" />
           </div>
           <div>
-            <h1 className="text-2xl font-bold text-[var(--text-primary)] flex items-center gap-2">
-              Oral Viva & Active Recall Deck
-              <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/25">
+            <h1 className="text-2xl font-bold text-[var(--text-primary)] flex flex-wrap items-center gap-2">
+              Oral Viva &amp; Active Recall Deck
+              <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/25">
                 Saturday Mock Interview
               </span>
             </h1>
@@ -305,15 +305,15 @@ function FlashcardsContent() {
               <span className="text-xs font-semibold text-[var(--text-secondary)]">
                 Overall Mock Interview Readiness
               </span>
-              <div className="flex items-baseline gap-2">
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                 <span className="text-3xl font-black text-[var(--text-primary)] font-mono">
                   {masterySummary.totalMastered} / {masterySummary.totalQuestions}
                 </span>
-                <span className="text-sm font-semibold text-emerald-500 dark:text-emerald-400">
+                <span className="text-sm font-semibold text-emerald-700 dark:text-emerald-400">
                   ({masterySummary.overallPercentage}% Mastered)
                 </span>
                 <span className="text-xs text-[var(--text-muted)]">
-                  • {masterySummary.totalRemaining} remaining for Saturday
+                  {masterySummary.totalRemaining} remaining for Saturday
                 </span>
               </div>
             </div>
@@ -451,9 +451,9 @@ function FlashcardsContent() {
               ))}
             </div>
 
-            <div className="flex items-center gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-3 text-xs">
               {/* Unmastered Toggle */}
-              <label className="flex items-center gap-2 cursor-pointer text-slate-300 font-medium select-none">
+              <label className="flex items-center gap-2 cursor-pointer text-[var(--text-secondary)] font-medium select-none">
                 <input
                   type="checkbox"
                   checked={showUnmasteredOnly}
@@ -462,15 +462,15 @@ function FlashcardsContent() {
                     setCurrentIndex(0);
                     setIsSessionComplete(false);
                   }}
-                  className="rounded bg-black/40 border-white/20 text-cyan-500 focus:ring-0 focus:ring-offset-0 cursor-pointer"
+                  className="rounded border-[var(--border-card)] text-cyan-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
                 />
-                <span className="text-[11px] text-cyan-300">Drill Remaining Only</span>
+                <span className="text-[11px] text-cyan-700 dark:text-cyan-300">Drill Remaining Only</span>
               </label>
 
               <button
                 type="button"
                 onClick={handleShuffle}
-                className="p-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.08] text-slate-400 hover:text-white flex items-center gap-1 transition-colors"
+                className="p-1.5 rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--border-card)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center gap-1 transition-colors"
                 title="Shuffle cards"
               >
                 <Shuffle className="w-3.5 h-3.5" />
@@ -480,7 +480,7 @@ function FlashcardsContent() {
               <button
                 type="button"
                 onClick={handleReset}
-                className="p-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.08] text-slate-400 hover:text-white flex items-center gap-1 transition-colors"
+                className="p-1.5 rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--border-card)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center gap-1 transition-colors"
                 title="Reset session"
               >
                 <RotateCw className="w-3.5 h-3.5" />
@@ -663,25 +663,25 @@ function FlashcardsContent() {
           <Flashcard3D card={currentCard} onRate={handleRateCard} />
 
           {/* Navigation Controls */}
-          <div className="flex items-center justify-between max-w-2xl mx-auto px-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 max-w-2xl mx-auto px-2">
             <button
               type="button"
               onClick={handlePrev}
               disabled={currentIndex === 0}
-              className="px-4 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] disabled:opacity-30 text-slate-300 text-xs font-semibold flex items-center gap-1.5 transition-all"
+              className="px-4 py-2 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--border-card)] border border-[var(--border-card)] disabled:opacity-40 text-[var(--text-primary)] text-xs font-semibold flex items-center gap-1.5 transition-all"
             >
               <ChevronLeft className="w-4 h-4" />
               <span>Previous</span>
             </button>
 
-            <span className="text-[11px] text-slate-500 font-mono">
-              Use ← and → arrow keys to flip & navigate
+            <span className="text-[11px] text-[var(--text-muted)] font-mono">
+              Use ← and → arrow keys to flip &amp; navigate
             </span>
 
             <button
               type="button"
               onClick={handleNext}
-              className="px-4 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] text-slate-300 text-xs font-semibold flex items-center gap-1.5 transition-all"
+              className="px-4 py-2 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--border-card)] border border-[var(--border-card)] text-[var(--text-primary)] text-xs font-semibold flex items-center gap-1.5 transition-all"
             >
               <span>{currentIndex === activeDeckCards.length - 1 ? "Complete" : "Next"}</span>
               <ChevronRight className="w-4 h-4" />

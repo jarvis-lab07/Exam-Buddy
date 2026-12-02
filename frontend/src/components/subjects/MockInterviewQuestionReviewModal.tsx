@@ -132,13 +132,13 @@ export function MockInterviewQuestionReviewModal({
             onChange={(e) => setQuestionsText(e.target.value)}
             placeholder={`1. What is the CIA triad and why is confidentiality critical in cyber security?\n2. Explain the mechanism of RSA public key encryption...\n3. Differentiate between Symmetric and Asymmetric ciphers...`}
             rows={10}
-            className="w-full flex-1 p-3.5 rounded-xl bg-black/60 border border-white/[0.1] text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/60 font-mono resize-y leading-relaxed"
+            className="w-full flex-1 p-3.5 rounded-xl bg-[var(--input-bg)] border border-[var(--input-border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--input-placeholder)] focus:outline-none focus:border-cyan-500/60 font-mono resize-y leading-relaxed"
           />
         </div>
 
         {/* Actions */}
-        <div className="pt-2 flex items-center justify-between gap-3 border-t border-white/[0.06] shrink-0">
-          <span className="text-[11px] text-slate-500">
+        <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-card)] shrink-0">
+          <span className="text-[11px] text-[var(--text-muted)]">
             Splits into individual cards with teacher answers and keywords on the back.
           </span>
 

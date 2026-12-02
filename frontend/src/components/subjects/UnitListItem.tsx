@@ -186,7 +186,7 @@ export function UnitListItem({
 
       {/* Topics Tags Pills */}
       {unit.topics && unit.topics.length > 0 && (
-        <div className="flex wrap items-center gap-1.5 pt-1">
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
           {unit.topics.map((topic, index) => (
             <span
               key={index}
@@ -201,44 +201,43 @@ export function UnitListItem({
       {/* Bottom Row: Resource counts & Action Shortcuts */}
       <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3 text-xs">
         {/* Resource Meta */}
-        <div className="flex items-center gap-3 text-[var(--text-muted)] text-[11px]">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[var(--text-muted)] text-[11px]">
           <span className="flex items-center gap-1">
-            <FileText className="w-3.5 h-3.5 text-indigo-400" />
+            <FileText className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
             {unit.notesCount} notes
           </span>
-          <span>•</span>
           <span className="flex items-center gap-1">
-            <Layers className="w-3.5 h-3.5 text-purple-400" />
+            <Layers className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
             {unit.flashcardsCount} flashcards
           </span>
         </div>
 
         {/* Quick Launch Action Buttons */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setIsStructurerOpen(true)}
-            className="px-2.5 py-1 rounded-lg bg-emerald-600/15 hover:bg-emerald-600/30 text-emerald-500 dark:text-emerald-300 border border-emerald-500/30 text-xs font-medium flex items-center gap-1.5 transition-all"
+            className="px-2.5 py-1 rounded-lg bg-emerald-600/15 hover:bg-emerald-600/30 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-xs font-medium flex items-center gap-1.5 transition-all"
             title="Format 5/10-Mark University Answer & Formula Sheet"
           >
-            <Award className="w-3.5 h-3.5 text-emerald-400" />
+            <Award className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
             <span className="hidden sm:inline">5/10M Answer</span>
             <span className="sm:hidden">5/10M</span>
           </button>
 
           <Link
             href={`/chat?subject=${subjectId}&unit=${unit.unitNumber}`}
-            className="px-2.5 py-1 rounded-lg bg-indigo-600/15 hover:bg-indigo-600/30 text-indigo-500 dark:text-indigo-300 border border-indigo-500/30 text-xs font-medium flex items-center gap-1.5 transition-all"
+            className="px-2.5 py-1 rounded-lg bg-indigo-600/15 hover:bg-indigo-600/30 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 text-xs font-medium flex items-center gap-1.5 transition-all"
           >
-            <Bot className="w-3.5 h-3.5 text-indigo-400" />
+            <Bot className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
             <span>AI Tutor</span>
           </Link>
 
           <Link
             href={`/flashcards?subject=${subjectId}&unit=${unit.unitNumber}`}
-            className="px-2.5 py-1 rounded-lg bg-purple-600/15 hover:bg-purple-600/30 text-purple-500 dark:text-purple-300 border border-purple-500/30 text-xs font-medium flex items-center gap-1.5 transition-all"
+            className="px-2.5 py-1 rounded-lg bg-purple-600/15 hover:bg-purple-600/30 text-purple-700 dark:text-purple-300 border border-purple-500/30 text-xs font-medium flex items-center gap-1.5 transition-all"
           >
-            <Layers className="w-3.5 h-3.5 text-purple-400" />
+            <Layers className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
             <span>Flashcards</span>
           </Link>
 

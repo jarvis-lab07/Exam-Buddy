@@ -124,7 +124,7 @@ export function SubjectCard({
             </span>
 
             {subject.courseCode && (
-              <span className="px-2 py-0.5 rounded-lg text-[11px] font-mono font-semibold bg-slate-600/30 text-slate-200 border border-slate-500/30">
+              <span className="px-2 py-0.5 rounded-lg text-[11px] font-mono font-semibold bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-card)]">
                 {subject.courseCode}
               </span>
             )}
@@ -140,8 +140,8 @@ export function SubjectCard({
 
           <div className="flex items-center gap-2">
             {/* Exam Countdown Pill */}
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-xs font-semibold text-indigo-400">
-              <Calendar className="w-3.5 h-3.5 text-indigo-400" />
+            <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-xs font-semibold text-indigo-700 dark:text-indigo-400">
+              <Calendar className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
               <span>Exam: {subject.examDate || subject.nextExamDate}</span>
             </div>
 
@@ -375,12 +375,12 @@ export function SubjectCard({
 
       {/* Expandable Syllabus Units Tree */}
       {isExpanded && (
-        <div className="px-6 pb-6 pt-2 border-t border-white/[0.06] bg-black/20 space-y-3 animate-in fade-in slide-in-from-top-2 duration-300">
-          <div className="flex items-center justify-between pt-2 pb-1">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-              Unit Syllabus & Topic Checklist
+        <div className="px-6 pb-6 pt-2 border-t border-[var(--border-card)] bg-[var(--bg-subtle)] space-y-3 animate-in fade-in slide-in-from-top-2 duration-300">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 pb-1">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+              Unit Syllabus &amp; Topic Checklist
             </h4>
-            <span className="text-[11px] text-slate-500">
+            <span className="text-[11px] text-[var(--text-muted)]">
               Click unit buttons to study with AI
             </span>
           </div>
