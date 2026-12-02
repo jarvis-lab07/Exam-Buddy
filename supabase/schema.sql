@@ -354,7 +354,9 @@ ALTER TABLE public.study_tasks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.campus_cohorts ENABLE ROW LEVEL SECURITY;
 
 -- Profiles: Public read (for leaderboard/cohorts), user can update own profile
+DROP POLICY IF EXISTS "Public profiles can be viewed by all" ON public.profiles;
 CREATE POLICY "Public profiles can be viewed by all" ON public.profiles FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Users can update own profile" ON public.profiles;
 CREATE POLICY "Users can update own profile" ON public.profiles FOR UPDATE USING (auth.uid() = id);
 
 -- Subjects & Units: Strictly per-user
@@ -363,6 +365,7 @@ DROP POLICY IF EXISTS "Users can manage own subjects" ON public.subjects;
 CREATE POLICY "Users can manage own subjects" ON public.subjects FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
 
 DROP POLICY IF EXISTS "Units are viewable by all" ON public.units;
+DROP POLICY IF EXISTS "Users can manage units of own subjects" ON public.units;
 CREATE POLICY "Users can manage units of own subjects" ON public.units FOR ALL
   USING (EXISTS (SELECT 1 FROM public.subjects s WHERE s.id = subject_id AND s.user_id = auth.uid()))
   WITH CHECK (EXISTS (SELECT 1 FROM public.subjects s WHERE s.id = subject_id AND s.user_id = auth.uid()));
@@ -370,12 +373,17 @@ CREATE POLICY "Users can manage units of own subjects" ON public.units FOR ALL
 -- Documents & Document Chunks: Per-user documents
 DROP POLICY IF EXISTS "Documents viewable by all" ON public.documents;
 DROP POLICY IF EXISTS "Users can insert documents" ON public.documents;
+DROP POLICY IF EXISTS "Users manage own documents" ON public.documents;
 CREATE POLICY "Users manage own documents" ON public.documents FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+DROP POLICY IF EXISTS "Document chunks viewable by all" ON public.document_chunks;
 CREATE POLICY "Document chunks viewable by all" ON public.document_chunks FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Users can insert document chunks" ON public.document_chunks;
 CREATE POLICY "Users can insert document chunks" ON public.document_chunks FOR INSERT WITH CHECK (true);
 
 -- Classroom Exams: Shared across campus cohorts
+DROP POLICY IF EXISTS "Classroom exams viewable by all" ON public.classroom_exams;
 CREATE POLICY "Classroom exams viewable by all" ON public.classroom_exams FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Classroom exams manageable by all" ON public.classroom_exams;
 CREATE POLICY "Classroom exams manageable by all" ON public.classroom_exams FOR ALL USING (true);
 
 -- Flashcards & Decks: Per-user
@@ -393,9 +401,11 @@ CREATE POLICY "Users manage own flashcards" ON public.flashcards FOR ALL
 DROP POLICY IF EXISTS "Users manage own study logs" ON public.study_logs;
 DROP POLICY IF EXISTS "Study logs readable by all" ON public.study_logs;
 CREATE POLICY "Users manage own study logs" ON public.study_logs FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+DROP POLICY IF EXISTS "Users manage own study tasks" ON public.study_tasks;
 CREATE POLICY "Users manage own study tasks" ON public.study_tasks FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
 
 -- Mistake Notebook: Personal error logs
+DROP POLICY IF EXISTS "Users manage own mistake notebook" ON public.mistake_notebook;
 CREATE POLICY "Users manage own mistake notebook" ON public.mistake_notebook FOR ALL USING (auth.uid() = user_id OR user_id IS NULL);
 
 -- Google Drive Integration (BYOS) Connections
@@ -416,6 +426,7 @@ CREATE TABLE IF NOT EXISTS public.user_drive_connections (
 
 ALTER TABLE public.user_drive_connections ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Users can manage their own drive connection" ON public.user_drive_connections;
 CREATE POLICY "Users can manage their own drive connection" 
   ON public.user_drive_connections FOR ALL 
   USING (auth.uid() = user_id);
