@@ -119,20 +119,7 @@ export function saveWorkspace(data: LectureWorkspaceData): void {
 
 export function getWorkspaceByVideoId(videoId: string): LectureWorkspaceData | null {
   const workspaces = getStoredWorkspaces();
-  const found = workspaces.find((w) => w.videoId === videoId);
-  if (found) {
-    if (
-      (videoId === "Y6FqkbuJGsY" || videoId === "DefiniteIntegration2025") &&
-      (found.title.includes("Definite Integration") || found.subjectName?.includes("Math"))
-    ) {
-      return MOCK_LECTURE_DEMO;
-    }
-    return found;
-  }
-  if (videoId === "Y6FqkbuJGsY" || videoId === "DefiniteIntegration2025") {
-    return MOCK_LECTURE_DEMO;
-  }
-  return null;
+  return workspaces.find((w) => w.videoId === videoId) || null;
 }
 
 export const MOCK_LECTURE_DEMO: LectureWorkspaceData = {

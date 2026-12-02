@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React, { useState, useEffect } from "react";
 import {
@@ -26,35 +26,41 @@ import { LectureFlashcardsPanel } from "@/components/lecture/LectureFlashcardsPa
 import {
   extractYouTubeVideoId,
   formatTimestamp,
+  getStoredWorkspaces,
   getWorkspaceByVideoId,
   saveWorkspace,
-  MOCK_LECTURE_DEMO,
   LectureWorkspaceData,
   TimestampBookmark,
   LectureNote,
 } from "@/lib/youtube-service";
+import { useAuth } from "@/contexts/AuthContext";
 import { cn } from "@/lib/utils";
 
 export default function YouTubeStudyWorkspacePage() {
-  const [workspace, setWorkspace] = useState<LectureWorkspaceData>(MOCK_LECTURE_DEMO);
+  const { user } = useAuth();
+  const [workspace, setWorkspace] = useState<LectureWorkspaceData | null>(null);
   const [urlInput, setUrlInput] = useState("");
-  const [currentTimestampSec, setCurrentTimestampSec] = useState(workspace.lastWatchedTimestampSec);
+  const [currentTimestampSec, setCurrentTimestampSec] = useState(0);
   const [seekToTimeSec, setSeekToTimeSec] = useState<number | null>(null);
   const [activeBottomTab, setActiveBottomTab] = useState<"notes" | "bookmarks" | "quiz" | "flashcards" | "resources">("notes");
   const [isUrlModalOpen, setIsUrlModalOpen] = useState(false);
 
-  // Load stored workspace on mount or when video ID changes
+  // Load user's stored workspace on mount or auth change (starts fresh if none saved)
   useEffect(() => {
     try {
-      const stored = getWorkspaceByVideoId(workspace.videoId);
-      if (stored) {
-        setWorkspace(stored);
-        setCurrentTimestampSec(stored.lastWatchedTimestampSec);
+      const list = getStoredWorkspaces();
+      if (list.length > 0) {
+        setWorkspace(list[0]);
+        setCurrentTimestampSec(list[0].lastWatchedTimestampSec || 0);
+      } else {
+        setWorkspace(null);
+        setCurrentTimestampSec(0);
       }
     } catch (e) {
       console.error(e);
+      setWorkspace(null);
     }
-  }, [workspace.videoId]);
+  }, [user]);
 
   const handleOpenYouTubeUrl = async (urlToParse?: string) => {
     const targetUrl = urlToParse || urlInput;
@@ -64,12 +70,7 @@ export default function YouTubeStudyWorkspacePage() {
       return;
     }
 
-    let existing = getWorkspaceByVideoId(extractedId);
-    if (existing && extractedId === "Y6FqkbuJGsY" && (existing.title.includes("Definite Integration") || existing.subjectName?.includes("Math"))) {
-      existing = MOCK_LECTURE_DEMO;
-      saveWorkspace(MOCK_LECTURE_DEMO);
-    }
-
+    const existing = getWorkspaceByVideoId(extractedId);
     if (existing) {
       setWorkspace(existing);
       setCurrentTimestampSec(existing.lastWatchedTimestampSec);
@@ -92,62 +93,7 @@ export default function YouTubeStudyWorkspacePage() {
       console.warn("oEmbed fetch warning:", e);
     }
 
-    const lowerTitle = (fetchedTitle + " " + targetUrl).toLowerCase();
-
-    const isOrganicChem =
-      extractedId === "VW_rTXij6TY" ||
-      lowerTitle.includes("organic") ||
-      lowerTitle.includes("conversion") ||
-      lowerTitle.includes("halogen") ||
-      lowerTitle.includes("alcohol") ||
-      lowerTitle.includes("phenol") ||
-      lowerTitle.includes("ether") ||
-      lowerTitle.includes("aldehyde");
-
-    const isCoordinationChem =
-      extractedId === "Y6FqkbuJGsY" ||
-      extractedId === "CoordinationCompounds2025" ||
-      lowerTitle.includes("coordination") ||
-      lowerTitle.includes("inorganic");
-
-    const isIntegrationVideo =
-      extractedId === "DefiniteIntegration2025" ||
-      lowerTitle.includes("integration") ||
-      lowerTitle.includes("calculus");
-
-    const computedTitle =
-      fetchedTitle ||
-      (isOrganicChem
-        ? "Organic Conversions Class 12 Part 1 HSC | Chemistry"
-        : isCoordinationChem
-        ? "Coordination Compounds Class 12 Chemistry | Full Chapter PYQs & Concepts"
-        : isIntegrationVideo
-        ? "Definite Integration MHT-CET 2025 PYQs | All Questions Solved"
-        : `YouTube AI Lecture (${extractedId})`);
-
-    const computedSubject = isOrganicChem
-      ? "Organic Chemistry & Reactions"
-      : isCoordinationChem
-      ? "Inorganic & Coordination Chemistry"
-      : isIntegrationVideo
-      ? "Mathematics & Calculus"
-      : "Chemistry & Sciences";
-
-    const computedTopic = isOrganicChem
-      ? "Organic Conversions, Halogen Derivatives, Alcohols & Phenols"
-      : isCoordinationChem
-      ? "Coordination Compounds, CFT & Ligands"
-      : isIntegrationVideo
-      ? "Definite Integration PYQs & Shortcut Tricks"
-      : "Lecture Video Workspace";
-
-    const computedUnit = isOrganicChem
-      ? "Unit 4 · Organic Reactions & Functional Groups"
-      : isCoordinationChem
-      ? "Unit 5 · Inorganic & Coordination Chemistry"
-      : isIntegrationVideo
-      ? "Unit 2 · Integral Calculus & Applications"
-      : "Unit 1 · Video Analysis";
+    const computedTitle = fetchedTitle || `YouTube Lecture (${extractedId})`;
 
     const newWorkspace: LectureWorkspaceData = {
       id: `lec-${extractedId}`,
@@ -155,101 +101,18 @@ export default function YouTubeStudyWorkspacePage() {
       videoId: extractedId,
       title: computedTitle,
       thumbnailUrl: `https://img.youtube.com/vi/${extractedId}/hqdefault.jpg`,
-      durationSec: isOrganicChem ? 9132 : isCoordinationChem || isIntegrationVideo ? 4705 : 3600,
+      durationSec: 3600,
       lastWatchedTimestampSec: 0,
       completionPercent: 0,
-      subjectName: computedSubject,
-      topicTitle: computedTopic,
-      unitTitle: computedUnit,
-      bookmarks: isOrganicChem
-        ? [
-            {
-              id: "bm-org-1",
-              timestampSec: 127,
-              timestampFormatted: "02:07",
-              title: "Halogen Derivatives & Alkyl Halides Conversions",
-              type: "Important",
-              description: "Preparation of alkyl halides from alcohols using PCl5, SOCl2 (Darzen process).",
-              createdAt: "Today",
-            },
-            {
-              id: "bm-org-2",
-              timestampSec: 865,
-              timestampFormatted: "14:25",
-              title: "Alcohols, Phenols & Ethers Reaction Mechanisms",
-              type: "Trick",
-              description: "Williamson ether synthesis: R-ONa + R'-X -> R-O-R' + NaX.",
-              createdAt: "Today",
-            },
-            {
-              id: "bm-org-3",
-              timestampSec: 2530,
-              timestampFormatted: "42:10",
-              title: "Aldehydes, Ketones & Carboxylic Acids Oxidation",
-              type: "PYQ",
-              description: "KMnO4 / K2Cr2O7 oxidation of primary alcohols to aldehydes and carboxylic acids.",
-              createdAt: "Today",
-            },
-          ]
-        : isCoordinationChem
-        ? [
-            {
-              id: "bm-1",
-              timestampSec: 240,
-              timestampFormatted: "04:00",
-              title: "Werner's Coordination Theory & Primary/Secondary Valency",
-              type: "Important",
-              description: "Primary valency = ionizable oxidation state; Secondary valency = coordination number.",
-              createdAt: "Today",
-            },
-            {
-              id: "bm-2",
-              timestampSec: 865,
-              timestampFormatted: "14:25",
-              title: "Ligands & Denticity: Monodentate, Bidentate (en), EDTA",
-              type: "Trick",
-              description: "Chelating ligands like EDTA4- form stable 5- and 6-membered chelate rings.",
-              createdAt: "Today",
-            },
-          ]
-        : [],
-      notes: isOrganicChem
-        ? [
-            {
-              id: "note-org-1",
-              timestampSec: 127,
-              title: "Organic Conversions Summary",
-              content:
-                "📌 **Organic Chemistry Conversions Summary at [02:07]**:\n\n" +
-                "1. **Halogen Derivatives:** Hydrohalogenation ($HX$ addition) follows Markovnikov's Rule (peroxide effect for $HBr$). Preparation of alkyl halides via $PCl_5, SOCl_2$ (Darzen process).\n" +
-                "2. **Nucleophilic Substitution:** $S_N1$ occurs via carbocation intermediate ($3^\\circ > 2^\\circ > 1^\\circ$), while $S_N2$ proceeds via $100\\%$ Walden inversion ($1^\\circ > 2^\\circ > 3^\\circ$).\n" +
-                "3. **Alcohols & Phenols:** Reimer-Tiemann reaction converts Phenol $\\to$ Salicylaldehyde using $CHCl_3 + KOH$.\n" +
-                "4. **Aldehydes & Ketones:** Aldol condensation for $\\alpha$-hydrogen aldehydes vs Cannizzaro reaction for non-$\\alpha$-hydrogen aldehydes.",
-              type: "summary",
-              createdAt: "Today",
-            },
-          ]
-        : isCoordinationChem
-        ? [
-            {
-              id: "note-1",
-              timestampSec: 0,
-              title: "SUMMARY Notes",
-              content:
-                "📌 **Coordination Compounds Lecture Summary at [00:00]**:\n\n" +
-                "1. **Werner's Coordination Theory:** Primary Valency = Ionizable (Oxidation State), Secondary Valency = Non-Ionizable (Coordination Number).\n" +
-                "2. **Ligands & Denticity:** Monodentate ($NH_3, H_2O, Cl^-$), Bidentate ($en, C_2O_4^{2-}$), and Polydentate Chelating ligands ($EDTA^{4-}$ forming 6-ring complexes).\n" +
-                "3. **Crystal Field Theory (CFT) Splitting:** Octahedral field splits 5 d-orbitals into lower $t_{2g}$ and higher $e_g$ with $\\Delta_o$. Strong field ligands ($CN^-, CO$) cause electron pairing & low-spin complexes.\n" +
-                "4. **Effective Atomic Number (EAN):** $EAN = Z - \\text{Oxidation State} + 2 \\times \\text{Coordination Number}$. If $EAN = 36, 54, 86$, complex is extra stable!",
-              type: "summary",
-              createdAt: "Today",
-            },
-          ]
-        : [],
+      subjectName: "YouTube AI Study",
+      topicTitle: "Lecture Video Workspace",
+      unitTitle: "Video Notes & Bookmarks",
+      bookmarks: [],
+      notes: [],
       chatHistory: [
         {
           role: "assistant",
-          content: `Hello! I am your AI Lecture Tutor for "${computedTitle}". Ask me any doubt about organic conversions, reaction mechanisms, SN1/SN2, or exam PYQs!`,
+          content: `Hello! I am your AI Lecture Tutor for "${computedTitle}". Ask me any doubt about the lecture, request summaries, or generate practice questions!`,
         },
       ],
       updatedAt: new Date().toISOString(),
@@ -264,11 +127,11 @@ export default function YouTubeStudyWorkspacePage() {
 
   const handleSelectBookmark = (timestampSec: number) => {
     setSeekToTimeSec(timestampSec);
-    // Clear seek trigger after brief delay
     setTimeout(() => setSeekToTimeSec(null), 300);
   };
 
   const handleAddBookmark = (newBm: TimestampBookmark) => {
+    if (!workspace) return;
     const updatedBms = [newBm, ...workspace.bookmarks];
     const updatedWorkspace = { ...workspace, bookmarks: updatedBms };
     setWorkspace(updatedWorkspace);
@@ -276,6 +139,7 @@ export default function YouTubeStudyWorkspacePage() {
   };
 
   const handleDeleteBookmark = (id: string) => {
+    if (!workspace) return;
     const updatedBms = workspace.bookmarks.filter((b) => b.id !== id);
     const updatedWorkspace = { ...workspace, bookmarks: updatedBms };
     setWorkspace(updatedWorkspace);
@@ -283,6 +147,7 @@ export default function YouTubeStudyWorkspacePage() {
   };
 
   const handleAddNote = (newNote: LectureNote) => {
+    if (!workspace) return;
     const updatedNotes = [newNote, ...workspace.notes];
     const updatedWorkspace = { ...workspace, notes: updatedNotes };
     setWorkspace(updatedWorkspace);
@@ -290,6 +155,7 @@ export default function YouTubeStudyWorkspacePage() {
   };
 
   const handleDeleteNote = (id: string) => {
+    if (!workspace) return;
     const updatedNotes = workspace.notes.filter((n) => n.id !== id);
     const updatedWorkspace = { ...workspace, notes: updatedNotes };
     setWorkspace(updatedWorkspace);
@@ -309,12 +175,14 @@ export default function YouTubeStudyWorkspacePage() {
               <span className="text-xs font-semibold text-red-600 dark:text-red-400">
                 YouTube AI Study Workspace
               </span>
-              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-500/20 text-violet-700 dark:text-violet-400 border border-violet-500/30">
-                {workspace.subjectName}
-              </span>
+              {workspace?.subjectName && (
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-500/20 text-violet-700 dark:text-violet-400 border border-violet-500/30">
+                  {workspace.subjectName}
+                </span>
+              )}
             </div>
-            <h1 className="text-lg sm:text-xl font-bold text-[var(--text-primary)] truncate mt-0.5" title={workspace.title}>
-              {workspace.title}
+            <h1 className="text-lg sm:text-xl font-bold text-[var(--text-primary)] truncate mt-0.5" title={workspace?.title || "Load a YouTube Lecture"}>
+              {workspace ? workspace.title : "Paste any YouTube Lecture URL to start"}
             </h1>
           </div>
         </div>
@@ -330,6 +198,43 @@ export default function YouTubeStudyWorkspacePage() {
           </button>
         </div>
       </div>
+
+      {!workspace ? (
+        <div className="glass-card p-10 rounded-2xl border border-[var(--border-card)] text-center space-y-5 max-w-2xl mx-auto">
+          <div className="w-14 h-14 rounded-2xl bg-red-500/15 border border-red-500/30 flex items-center justify-center text-red-400 mx-auto">
+            <Play className="w-7 h-7" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-lg font-bold text-[var(--text-primary)]">No lecture loaded yet</h2>
+            <p className="text-xs text-[var(--text-muted)] max-w-md mx-auto">
+              Paste any YouTube lecture URL below to open the video player, timestamp bookmarks, smart notes, and AI lecture tutor.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2 max-w-lg mx-auto">
+            <input
+              type="text"
+              placeholder="https://www.youtube.com/watch?v=..."
+              value={urlInput}
+              onChange={(e) => setUrlInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void handleOpenYouTubeUrl();
+                }
+              }}
+              className="flex-1 px-3.5 py-2.5 rounded-xl bg-[var(--input-bg)] border border-[var(--input-border)] text-[var(--text-primary)] text-xs focus:outline-none focus:border-red-500"
+            />
+            <button
+              type="button"
+              onClick={() => void handleOpenYouTubeUrl()}
+              className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold shadow-md shrink-0"
+            >
+              Open Video
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
 
       {/* Main Dual-Pane Section: Left (Video) | Right (AI Tutor Chat) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -465,6 +370,8 @@ export default function YouTubeStudyWorkspacePage() {
           )}
         </div>
       </div>
+        </>
+      )}
 
       {/* Load YouTube URL Modal */}
       {isUrlModalOpen && (
@@ -480,7 +387,7 @@ export default function YouTubeStudyWorkspacePage() {
                 onClick={() => setIsUrlModalOpen(false)}
                 className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               >
-                ✕
+                âœ•
               </button>
             </div>
 
@@ -496,31 +403,6 @@ export default function YouTubeStudyWorkspacePage() {
                 className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--input-bg)] border border-[var(--input-border)] text-[var(--text-primary)] text-xs focus:outline-none focus:border-red-500"
                 autoFocus
               />
-            </div>
-
-            {/* Demo Shortcut Links */}
-            <div className="space-y-1.5">
-              <span className="text-[10px] font-bold text-[var(--text-muted)] uppercase">Or try sample university lectures:</span>
-              <div className="space-y-1">
-                {[
-                  { title: "Coordination Compounds Chemistry PYQs (1.3h Live)", url: "https://www.youtube.com/live/Y6FqkbuJGsY?si=X4Nyk2OJTWGsGAFq" },
-                  { title: "MIT 6.006: Introduction to Algorithms", url: "https://www.youtube.com/watch?v=ZaKkQfZ6Vin" },
-                  { title: "Stanford CS229: Machine Learning Supervised", url: "https://www.youtube.com/watch?v=jGwO_UgTS7I" },
-                ].map((sample) => (
-                  <button
-                    key={sample.url}
-                    type="button"
-                    onClick={() => {
-                      setUrlInput(sample.url);
-                      handleOpenYouTubeUrl(sample.url);
-                    }}
-                    className="w-full text-left p-2 rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--border-card)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-card)] flex items-center justify-between transition-colors"
-                  >
-                    <span>{sample.title}</span>
-                    <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                  </button>
-                ))}
-              </div>
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
