@@ -1320,7 +1320,7 @@ const INITIAL_COHORT_EXAMS: ClassroomExam[] = [
     room: 'Hall B-204',
     cohort: 'Computer Engineering (B.Tech - Sem 5)',
     unitsCovered: 'Units 1, 2 & 3',
-    addedBy: 'Durgesh (CR)',
+    addedBy: 'Class Representative',
     syncedCount: 42,
     totalMarks: 50,
     weightage: '30% Weightage',

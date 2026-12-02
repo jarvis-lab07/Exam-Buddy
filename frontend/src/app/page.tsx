@@ -597,7 +597,7 @@ export default function DashboardPage() {
             <span className="w-2.5 h-2.5 rounded-full bg-gradient-to-r from-[#7C3AED] to-[#06B6D4]" />
             Today
           </span>
-          <span>Consistent Streak: 7 Days</span>
+          <span>Consistent Streak: {MOCK_USER.streakDays} Days</span>
         </div>
       </section>
 

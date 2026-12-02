@@ -161,57 +161,71 @@ export function Sidebar({
   const [activeModelName, setActiveModelName] = useState<string>("Gemini 2.5 Flash");
 
   useEffect(() => {
-    // 1. User Profile Sync
-    if (user) {
-      const fullName = user.user_metadata?.full_name || user.user_metadata?.name || user.email?.split('@')[0] || 'Student User';
-      const emailStr = user.email || '';
-      const handleStr = emailStr ? `@${emailStr.split('@')[0]}` : '@student';
-      const avatarUrl = user.user_metadata?.avatar_url || user.user_metadata?.picture;
-      const colStr = user.user_metadata?.college || 'Campus Institute of Technology';
-      const deptStr = user.user_metadata?.department || 'Computer Engineering';
-      const semStr = user.user_metadata?.semester || 'Semester 6';
-
-      setUserProfile({
-        name: fullName,
-        email: emailStr,
-        username: handleStr,
-        avatarUrl,
-        college: colStr,
-        branch: deptStr,
-        department: deptStr,
-        year: user.user_metadata?.currentYear || '3rd Year',
-        semester: semStr,
-        activeCohort: `${colStr.split(' ')[0]} • ${deptStr.split(' ')[0]}`,
-      });
-    } else {
-      let restored = false;
+    const syncProfile = () => {
+      // 1. User Profile Sync
+      let savedLocal: Partial<UserProfile> | null = null;
       try {
-        const stored = localStorage.getItem("exambuddy_cohort_user") || localStorage.getItem("exam_buddy_user_profile");
+        const stored = localStorage.getItem("exam_buddy_user_profile") || localStorage.getItem("exambuddy_cohort_user");
         if (stored) {
-          const parsed = JSON.parse(stored);
-          if (parsed?.email) {
-            restored = true;
-            setUserProfile({
-              ...GUEST_USER,
-              name: parsed.name || parsed.full_name || 'Student',
-              email: parsed.email,
-              username: `@${parsed.email.split('@')[0]}`,
-              avatarUrl: parsed.avatarUrl || parsed.avatar,
-              college: parsed.college || GUEST_USER.college,
-              branch: parsed.department || parsed.branch || GUEST_USER.branch,
-              department: parsed.department || parsed.branch || GUEST_USER.department,
-              semester: parsed.semester || GUEST_USER.semester,
-              year: parsed.year || parsed.currentYear || GUEST_USER.year,
-            });
-          }
+          savedLocal = JSON.parse(stored);
         }
       } catch (e) {
         console.error(e);
       }
-      if (!restored) {
+
+      if (user) {
+        const emailStr = user.email || '';
+        const localMatchesUser = Boolean(savedLocal && (!savedLocal.email || savedLocal.email === emailStr));
+        const localData = localMatchesUser ? savedLocal : null;
+
+        const fullName = localData?.name || user.user_metadata?.full_name || user.user_metadata?.name || emailStr.split('@')[0] || 'Student';
+        const handleStr = emailStr ? `@${emailStr.split('@')[0]}` : '@student';
+        const avatarUrl = user.user_metadata?.avatar_url || user.user_metadata?.picture || localData?.avatarUrl || localData?.avatar;
+        const colStr = localData?.college || user.user_metadata?.college || user.user_metadata?.college_name || '';
+        const deptStr = localData?.branch || localData?.department || user.user_metadata?.department || user.user_metadata?.branch || '';
+        const semStr = localData?.semester || user.user_metadata?.semester || '';
+        const yearStr = localData?.year || user.user_metadata?.currentYear || user.user_metadata?.current_year || '';
+        const divStr = localData?.division || user.user_metadata?.division || '';
+        const prnStr = localData?.prnNumber || user.user_metadata?.prnNumber || user.user_metadata?.prn_number || '';
+
+        setUserProfile({
+          name: fullName,
+          email: emailStr,
+          username: handleStr,
+          avatarUrl,
+          college: colStr,
+          branch: deptStr,
+          department: deptStr,
+          year: yearStr,
+          semester: semStr,
+          division: divStr,
+          prnNumber: prnStr,
+          dailyGoal: localData?.dailyGoal || 60,
+          activeCohort: [colStr.split(' ')[0], deptStr.split(' ')[0]].filter(Boolean).join(' • '),
+        });
+      } else if (savedLocal?.email) {
+        setUserProfile({
+          ...GUEST_USER,
+          name: savedLocal.name || (savedLocal as any).full_name || savedLocal.email.split('@')[0] || 'Student',
+          email: savedLocal.email,
+          username: `@${savedLocal.email.split('@')[0]}`,
+          avatarUrl: savedLocal.avatarUrl || savedLocal.avatar,
+          college: savedLocal.college || '',
+          branch: savedLocal.department || savedLocal.branch || '',
+          department: savedLocal.department || savedLocal.branch || '',
+          semester: savedLocal.semester || '',
+          year: savedLocal.year || (savedLocal as any).currentYear || '',
+          division: savedLocal.division || '',
+          prnNumber: savedLocal.prnNumber || '',
+          dailyGoal: savedLocal.dailyGoal || 60,
+        });
+      } else {
         setUserProfile(GUEST_USER);
       }
-    }
+    };
+
+    syncProfile();
+    window.addEventListener("exambuddy-profile-updated", syncProfile);
 
     // 2. Real Storage: Check Google Drive BYOS Quota or Local Documents
     const syncRealStorage = async () => {
@@ -302,6 +316,10 @@ export function Sidebar({
     } catch (e) {
       setActiveModelName("Gemini 2.5 Flash (Active)");
     }
+
+    return () => {
+      window.removeEventListener("exambuddy-profile-updated", syncProfile);
+    };
   }, [user]);
 
   return (
@@ -490,7 +508,9 @@ export function Sidebar({
               </div>
               <p className="text-[10px] text-[var(--text-secondary)] truncate">
                 {isSignedIn
-                  ? `${userProfile.college.split(" ")[0]} • ${userProfile.branch.split(" ")[0]} • ${userProfile.semester}`
+                  ? ([userProfile.college?.split(" ")[0], userProfile.branch?.split(" ")[0], userProfile.semester]
+                      .filter(Boolean)
+                      .join(" • ") || "Complete your profile")
                   : "Sign in to save & sync"}
               </p>
             </div>

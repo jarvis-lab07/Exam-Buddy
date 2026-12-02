@@ -202,7 +202,7 @@ export function Header({ onToggleSidebar, onToggleFocusDock, focusDockExpanded }
 
           <div className="badge-streak hidden xs:inline-flex sm:inline-flex h-8 px-2.5 border border-amber-500/35 bg-amber-500/10">
             <Flame className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400 fill-amber-400/30" />
-            <span>7 Days</span>
+            <span>0 Days</span>
           </div>
 
           <div className="relative">
@@ -212,7 +212,6 @@ export function Header({ onToggleSidebar, onToggleFocusDock, focusDockExpanded }
               aria-label="Notifications"
             >
               <Bell className="w-5 h-5" />
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-violet-500 ring-2 ring-[var(--bg-surface)]" />
             </button>
 
             {showNotifications && (
@@ -223,11 +222,11 @@ export function Header({ onToggleSidebar, onToggleFocusDock, focusDockExpanded }
                     className="text-[10px] text-violet-600 dark:text-violet-400 hover:underline"
                     onClick={() => setShowNotifications(false)}
                   >
-                    Mark all read
+                    Close
                   </button>
                 </div>
                 <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                  AVL Trees summary is ready. Your 7-day streak is active.
+                  No new notifications right now. Start a study session or upload notes to track progress.
                 </p>
               </div>
             )}
@@ -307,25 +306,43 @@ export function Header({ onToggleSidebar, onToggleFocusDock, focusDockExpanded }
         <ProfileEditModal
           isOpen={isProfileModalOpen}
           onClose={() => setIsProfileModalOpen(false)}
-          user={{
-            id: user.id || 'demo-user-id',
-            name: user.user_metadata?.full_name || user.user_metadata?.name || user.email?.split('@')[0] || 'Student User',
-            email: user.email || 'student@campus.edu',
-            username: `@${user.email?.split('@')[0] || 'student'}`,
-            college: user.user_metadata?.college || user.user_metadata?.college_name || 'Campus Institute of Technology',
-            branch: user.user_metadata?.department || user.user_metadata?.branch || 'Computer Engineering',
-            department: user.user_metadata?.department || 'Computer Engineering',
-            year: user.user_metadata?.currentYear || user.user_metadata?.current_year || '3rd Year',
-            semester: user.user_metadata?.semester || 'Semester 5 (3rd Year)',
-            division: user.user_metadata?.division || 'Div A',
-            prnNumber: user.user_metadata?.prnNumber || user.user_metadata?.prn_number || 'N/A',
-            activeCohort: user.user_metadata?.activeCohort || `${user.user_metadata?.college?.split(' ')[0] || 'Campus'} • ${user.user_metadata?.department?.split(' ')[0] || 'Computer'} ${user.user_metadata?.division || 'Div A'}`,
-            dailyGoal: 60,
-          }}
+          user={(() => {
+            let localData: any = null;
+            if (typeof window !== 'undefined') {
+              try {
+                const stored = localStorage.getItem('exam_buddy_user_profile') || localStorage.getItem('exambuddy_cohort_user');
+                if (stored) {
+                  const parsed = JSON.parse(stored);
+                  if (!parsed?.email || parsed.email === user.email) {
+                    localData = parsed;
+                  }
+                }
+              } catch {}
+            }
+            const col = localData?.college || user.user_metadata?.college || user.user_metadata?.college_name || '';
+            const dept = localData?.branch || localData?.department || user.user_metadata?.department || user.user_metadata?.branch || '';
+            const div = localData?.division || user.user_metadata?.division || '';
+            return {
+              id: user.id || 'demo-user-id',
+              name: localData?.name || user.user_metadata?.full_name || user.user_metadata?.name || user.email?.split('@')[0] || '',
+              email: user.email || '',
+              username: `@${user.email?.split('@')[0] || 'student'}`,
+              college: col,
+              branch: dept,
+              department: dept,
+              year: localData?.year || user.user_metadata?.currentYear || user.user_metadata?.current_year || '',
+              semester: localData?.semester || user.user_metadata?.semester || '',
+              division: div,
+              prnNumber: localData?.prnNumber || user.user_metadata?.prnNumber || user.user_metadata?.prn_number || '',
+              activeCohort: [col.split(' ')[0], dept.split(' ')[0], div].filter(Boolean).join(' • '),
+              dailyGoal: localData?.dailyGoal || 60,
+            };
+          })()}
           onSave={(updatedProfile) => {
             if (typeof window !== 'undefined') {
               localStorage.setItem('exambuddy_cohort_user', JSON.stringify(updatedProfile));
               localStorage.setItem('exam_buddy_user_profile', JSON.stringify(updatedProfile));
+              window.dispatchEvent(new Event('exambuddy-profile-updated'));
             }
           }}
         />

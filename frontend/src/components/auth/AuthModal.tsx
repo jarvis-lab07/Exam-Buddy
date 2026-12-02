@@ -106,14 +106,14 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
   // Required Registration Fields
   const [fullName, setFullName] = useState('');
   const [collegeList, setCollegeList] = useState<string[]>(INITIAL_COLLEGES);
-  const [college, setCollege] = useState("R. C. Patel Institute of Technology, Shirpur (RCPIT)");
+  const [college, setCollege] = useState('');
   const [newCollegeInput, setNewCollegeInput] = useState('');
   const [isAddingNewCollege, setIsAddingNewCollege] = useState(false);
 
-  const [currentYear, setCurrentYear] = useState('2nd Year');
-  const [semester, setSemester] = useState('Semester 3 (2nd Year)');
-  const [department, setDepartment] = useState('Computer Engineering');
-  const [division, setDivision] = useState('Div A');
+  const [currentYear, setCurrentYear] = useState('');
+  const [semester, setSemester] = useState('');
+  const [department, setDepartment] = useState('');
+  const [division, setDivision] = useState('');
   const [prnNumber, setPrnNumber] = useState(''); // Optional PRN No.
 
   const [loading, setLoading] = useState(false);
@@ -174,14 +174,14 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
       // Offline Demo Mode handling
       if (typeof window !== 'undefined') {
         const userProfile = {
-          name: fullName || 'Student User',
+          name: fullName || email.split('@')[0] || 'Student',
           college: activeCollege,
           currentYear,
           semester,
           department,
           division,
-          prnNumber: prnNumber || 'N/A',
-          email: email || 'student@campus.edu',
+          prnNumber: prnNumber || '',
+          email,
         };
         localStorage.setItem('exambuddy_cohort_user', JSON.stringify(userProfile));
       }
@@ -382,19 +382,23 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
                 </label>
                 <div className="relative">
                   <Building2 className="absolute left-3 top-2.5 w-4 h-4 text-slate-400" />
-                  <select
-                    value={isAddingNewCollege ? "➕ Add New College / University..." : college}
-                    onChange={(e) => {
-                      if (e.target.value === "➕ Add New College / University...") {
-                        setIsAddingNewCollege(true);
-                      } else {
-                        setIsAddingNewCollege(false);
-                        setCollege(e.target.value);
-                      }
-                    }}
-                    className="w-full bg-[#121424] border border-white/10 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-violet-500/60 max-h-48"
-                  >
-                    {collegeList.map((c) => (
+                    <select
+                      required
+                      value={isAddingNewCollege ? "➕ Add New College / University..." : college}
+                      onChange={(e) => {
+                        if (e.target.value === "➕ Add New College / University...") {
+                          setIsAddingNewCollege(true);
+                        } else {
+                          setIsAddingNewCollege(false);
+                          setCollege(e.target.value);
+                        }
+                      }}
+                      className="w-full bg-[#121424] border border-white/10 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-violet-500/60 max-h-48"
+                    >
+                      <option value="" disabled className="bg-slate-900 text-slate-400">
+                        Select your college or university...
+                      </option>
+                      {collegeList.map((c) => (
                       <option key={c} value={c} className="bg-slate-900 text-white py-1">
                         {c}
                       </option>
@@ -437,10 +441,14 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
                 <div className="relative">
                   <GraduationCap className="absolute left-3 top-2.5 w-4 h-4 text-slate-400" />
                   <select
+                    required
                     value={department}
                     onChange={(e) => setDepartment(e.target.value)}
                     className="w-full bg-[#121424] border border-white/10 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-violet-500/60"
                   >
+                    <option value="" disabled className="bg-slate-900 text-slate-400">
+                      Select department / branch...
+                    </option>
                     {POPULAR_DEPARTMENTS.map((d) => (
                       <option key={d} value={d} className="bg-slate-900 text-white">
                         {d}
@@ -460,10 +468,14 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
                   <div className="relative">
                     <BookOpen className="absolute left-3 top-2.5 w-4 h-4 text-slate-400" />
                     <select
+                      required
                       value={currentYear}
                       onChange={(e) => setCurrentYear(e.target.value)}
                       className="w-full bg-[#121424] border border-white/10 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-violet-500/60"
                     >
+                      <option value="" disabled className="bg-slate-900 text-slate-400">
+                        Select year...
+                      </option>
                       {CURRENT_YEARS.map((y) => (
                         <option key={y} value={y} className="bg-slate-900 text-white">
                           {y}
@@ -481,10 +493,14 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
                   <div className="relative">
                     <Calendar className="absolute left-3 top-2.5 w-4 h-4 text-slate-400" />
                     <select
+                      required
                       value={semester}
                       onChange={(e) => setSemester(e.target.value)}
                       className="w-full bg-[#121424] border border-white/10 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-violet-500/60"
                     >
+                      <option value="" disabled className="bg-slate-900 text-slate-400">
+                        Select semester...
+                      </option>
                       {SEMESTERS.map((s) => (
                         <option key={s} value={s} className="bg-slate-900 text-white">
                           {s}
@@ -505,10 +521,14 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
                   <div className="relative">
                     <Layers className="absolute left-3 top-2.5 w-4 h-4 text-slate-400" />
                     <select
+                      required
                       value={division}
                       onChange={(e) => setDivision(e.target.value)}
                       className="w-full bg-[#121424] border border-white/10 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-violet-500/60"
                     >
+                      <option value="" disabled className="bg-slate-900 text-slate-400">
+                        Select division...
+                      </option>
                       {DIVISIONS.map((div) => (
                         <option key={div} value={div} className="bg-slate-900 text-white">
                           {div}
@@ -530,7 +550,7 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
                       type="text"
                       value={prnNumber}
                       onChange={(e) => setPrnNumber(e.target.value)}
-                      placeholder="e.g. 2022032500012345"
+                      placeholder="Optional PRN or roll number"
                       className="w-full bg-[#121424] border border-white/10 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-violet-500/60 font-mono"
                     />
                   </div>
@@ -544,7 +564,14 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
                   <div>
                     <div className="font-semibold text-white">Assigned Campus Cohort:</div>
                     <div className="text-[11px] text-violet-300 font-mono">
-                      {isAddingNewCollege && newCollegeInput ? newCollegeInput : college} • {department.split(' ')[0]} {division} ({currentYear})
+                      {[
+                        isAddingNewCollege && newCollegeInput ? newCollegeInput : college,
+                        department ? department.split(' ')[0] : '',
+                        division,
+                        currentYear ? `(${currentYear})` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' • ') || 'Select your college & academic details above'}
                     </div>
                   </div>
                 </div>
@@ -567,7 +594,7 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="student@college.edu"
+                placeholder="you@example.com"
                 className="w-full bg-[#121424] border border-white/10 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-violet-500/60"
               />
             </div>
