@@ -26,23 +26,14 @@ import {
   Play,
   HelpCircle,
 } from "lucide-react";
-import {
-  MOCK_USER,
-  MOCK_QUICK_METRICS,
-  MOCK_SUBJECTS,
-  MOCK_WEEKLY_STUDY,
-  MOCK_RECENT_DOCUMENTS,
-  MOCK_TODAY_TASKS,
-  MOCK_CALENDAR_EVENTS,
-  MOCK_STUDY_STATS,
-} from "@/lib/mock-data";
 import { cn } from "@/lib/utils";
 import { DailyGoalRing } from "@/components/focus/DailyGoalRing";
 import { CohortLeaderboard } from "@/components/cohorts/CohortLeaderboard";
 import { useAuth } from "@/contexts/AuthContext";
-import type { CalendarEvent } from "@/types";
-
-const continueSubjects = MOCK_SUBJECTS.filter((s) => s.degree === "Engineering");
+import { getUserSubjects, syncSubjectsWithCloud } from "@/lib/subject-service";
+import { readScopedJson, writeScopedJson } from "@/lib/user-storage";
+import { fetchDocumentsFromCloud, fetchTasksFromCloud, upsertTaskToCloud } from "@/lib/db-service";
+import type { CalendarEvent, DocumentUploadItem, StudyTask, Subject } from "@/types";
 
 function daysUntil(dateLabel: string) {
   const parsed = new Date(`${dateLabel} 00:00:00`);
@@ -54,10 +45,12 @@ function daysUntil(dateLabel: string) {
 
 export default function DashboardPage() {
   const { user } = useAuth();
-  const [tasks, setTasks] = useState(MOCK_TODAY_TASKS);
+  const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [tasks, setTasks] = useState<StudyTask[]>([]);
+  const [documents, setDocuments] = useState<DocumentUploadItem[]>([]);
   const [hoveredDay, setHoveredDay] = useState<string | null>(null);
   const [barsReady, setBarsReady] = useState(false);
-  const [dailyMinutes, setDailyMinutes] = useState(165);
+  const [dailyMinutes, setDailyMinutes] = useState(0);
 
   const studentName = useMemo(() => {
     if (user) {
@@ -68,13 +61,13 @@ export default function DashboardPage() {
         const stored = localStorage.getItem("exambuddy_cohort_user") || localStorage.getItem("exam_buddy_user_profile");
         if (stored) {
           const parsed = JSON.parse(stored);
-          if (parsed?.name || parsed?.full_name) {
+          if (parsed?.email && (parsed?.name || parsed?.full_name)) {
             return (parsed.name || parsed.full_name).split(' ')[0];
           }
         }
       } catch (e) {}
     }
-    return "Student";
+    return "Guest";
   }, [user]);
 
   useEffect(() => {
@@ -82,33 +75,69 @@ export default function DashboardPage() {
     return () => cancelAnimationFrame(id);
   }, []);
 
-  // Sync daily minutes and tasks with Planner and Focus Hub
+  // Load user-scoped workspace data and sync from cloud when logged in
   useEffect(() => {
-    try {
-      const storedMins = localStorage.getItem("exam_buddy_daily_minutes");
-      if (storedMins) {
-        setDailyMinutes(Number(storedMins));
+    const loadLocal = () => {
+      setSubjects(getUserSubjects());
+      setTasks(readScopedJson<StudyTask[]>("exam_buddy_tasks", []));
+      setDocuments(readScopedJson<DocumentUploadItem[]>("exam_buddy_documents", []));
+      const mins = readScopedJson<number>("exam_buddy_daily_minutes", 0);
+      setDailyMinutes(typeof mins === "number" && !Number.isNaN(mins) ? mins : 0);
+    };
+
+    loadLocal();
+
+    void syncSubjectsWithCloud().then((synced) => setSubjects(synced));
+    void fetchTasksFromCloud().then((cloudTasks) => {
+      if (cloudTasks !== null) {
+        writeScopedJson("exam_buddy_tasks", cloudTasks);
+        setTasks(cloudTasks);
       }
-      const storedTasks = localStorage.getItem("exam_buddy_tasks");
-      if (storedTasks) {
-        setTasks(JSON.parse(storedTasks));
+    });
+    void fetchDocumentsFromCloud().then((cloudDocs) => {
+      if (cloudDocs !== null) {
+        writeScopedJson("exam_buddy_documents", cloudDocs);
+        setDocuments(cloudDocs);
       }
-    } catch (e) {}
-  }, []);
+    });
+
+    window.addEventListener("exam_buddy_subjects_updated", loadLocal);
+    window.addEventListener("exam_buddy_tasks_updated", loadLocal);
+    window.addEventListener("exam_buddy_documents_updated", loadLocal);
+    return () => {
+      window.removeEventListener("exam_buddy_subjects_updated", loadLocal);
+      window.removeEventListener("exam_buddy_tasks_updated", loadLocal);
+      window.removeEventListener("exam_buddy_documents_updated", loadLocal);
+    };
+  }, [user]);
 
   const completedCount = tasks.filter((t) => t.completed).length;
+
+  const totalUnitsCount = useMemo(
+    () => subjects.reduce((acc, s) => acc + (s.units?.length || s.totalUnits || 0), 0),
+    [subjects]
+  );
+  const masteredUnitsCount = useMemo(
+    () =>
+      subjects.reduce(
+        (acc, s) => acc + (s.units ? s.units.filter((u) => u.status === "mastered").length : s.completedUnits || 0),
+        0
+      ),
+    [subjects]
+  );
+  const masteryPercent = totalUnitsCount > 0 ? Math.round((masteredUnitsCount / totalUnitsCount) * 100) : 0;
 
   // Dynamic Weekly Study Data based on current day of week
   const weeklyStudyData = useMemo(() => {
     const currentDayIdx = new Date().getDay(); // 0=Sun, 1=Mon, ..., 6=Sat
     const daysOrder = [
-      { key: "Mon", idx: 1, defaultMins: 180 },
-      { key: "Tue", idx: 2, defaultMins: 220 },
-      { key: "Wed", idx: 3, defaultMins: 275 },
-      { key: "Thu", idx: 4, defaultMins: 250 },
-      { key: "Fri", idx: 5, defaultMins: 240 },
-      { key: "Sat", idx: 6, defaultMins: 310 },
-      { key: "Sun", idx: 0, defaultMins: 160 },
+      { key: "Mon", idx: 1 },
+      { key: "Tue", idx: 2 },
+      { key: "Wed", idx: 3 },
+      { key: "Thu", idx: 4 },
+      { key: "Fri", idx: 5 },
+      { key: "Sat", idx: 6 },
+      { key: "Sun", idx: 0 },
     ];
 
     const adjustedCurrent = currentDayIdx === 0 ? 7 : currentDayIdx;
@@ -117,17 +146,12 @@ export default function DashboardPage() {
       const adjustedDay = d.idx === 0 ? 7 : d.idx;
       const isToday = adjustedCurrent === adjustedDay;
       const isFuture = adjustedDay > adjustedCurrent;
-      let minutes = 0;
-
-      if (isToday) {
-        minutes = dailyMinutes; // Synced today's total logged minutes with Planner & Focus timer
-      } else if (!isFuture) {
-        minutes = d.defaultMins; // Historical logged past day
-      } else {
-        minutes = 0; // Future day: 0 hours logged yet
-      }
-
-      return { day: d.key, minutes, isToday, isFuture };
+      return {
+        day: d.key,
+        minutes: isToday ? dailyMinutes : 0,
+        isToday,
+        isFuture,
+      };
     });
   }, [dailyMinutes]);
 
@@ -135,15 +159,14 @@ export default function DashboardPage() {
     () => weeklyStudyData.reduce((sum, d) => sum + d.minutes, 0) / 60,
     [weeklyStudyData]
   );
-  const countdown = daysUntil("Oct 18, 2026");
-  const urgentCountdown = countdown <= 14;
 
   const toggleTask = (taskId: string) => {
     setTasks((prev) => {
       const updated = prev.map((t) => (t.id === taskId ? { ...t, completed: !t.completed } : t));
-      try {
-        localStorage.setItem("exam_buddy_tasks", JSON.stringify(updated));
-      } catch (e) {}
+      writeScopedJson("exam_buddy_tasks", updated);
+      window.dispatchEvent(new Event("exam_buddy_tasks_updated"));
+      const toggled = updated.find((t) => t.id === taskId);
+      if (toggled) void upsertTaskToCloud(toggled);
       return updated;
     });
   };
@@ -193,23 +216,32 @@ export default function DashboardPage() {
             </div>
 
             <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-theme-primary">
-              Welcome back, {studentName}.
+              {user ? `Welcome back, ${studentName}.` : "Welcome to ExamBuddy."}
             </h1>
 
             <p className="text-theme-secondary text-sm sm:text-base leading-relaxed font-medium">
-              You have <strong className="text-theme-primary font-bold">3 exam topics</strong> scheduled
-              for spaced revision today. Keep your{" "}
-              <strong className="text-theme-primary font-bold">7-day streak</strong> going.
+              {tasks.length > 0 ? (
+                <>
+                  You have <strong className="text-theme-primary font-bold">{tasks.length - completedCount} pending task{tasks.length - completedCount === 1 ? "" : "s"}</strong>{" "}
+                  across <strong className="text-theme-primary font-bold">{subjects.length} active subject{subjects.length === 1 ? "" : "s"}</strong>.
+                </>
+              ) : (
+                <>
+                  {user
+                    ? "Your personal workspace is synced with your account. Create subjects, upload notes, and track study sessions."
+                    : "Sign in with Google to save your subjects, notes, and study progress across every browser."}
+                </>
+              )}
             </p>
 
             <div className="pt-1 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-theme-secondary">
               <span className="flex items-center gap-1.5">
                 <CalendarDays className="w-4 h-4 text-violet-600 dark:text-violet-400" />
-                Sem 3 Midterms — Oct 18, 2026
+                {subjects.length} Active Subject{subjects.length === 1 ? "" : "s"}
               </span>
               <span className="flex items-center gap-1.5">
                 <BrainCircuit className="w-4 h-4 text-cyan-700 dark:text-cyan-400" />
-                AI Mastery Prediction: 89%
+                {documents.length} Uploaded Document{documents.length === 1 ? "" : "s"}
               </span>
             </div>
           </div>
@@ -242,7 +274,7 @@ export default function DashboardPage() {
       {/* 2. Bento Grid: Hourly Density + Daily Goal + Mastery + Next 2h + Today Queue */}
       <section className="grid grid-cols-12 gap-4 auto-rows-min">
         {/* Card A — Hero: 24-Hour Study Density Bar Chart */}
-        <BentoDensityChart className="col-span-12 lg:col-span-7 lg:row-span-2" />
+        <BentoDensityChart className="col-span-12 lg:col-span-7 lg:row-span-2" subjects={subjects} />
 
         {/* Card B — Daily Goal Mega-Ring */}
         <div className="card col-span-12 sm:col-span-6 lg:col-span-5 lg:col-start-8 lg:row-start-1 p-6 flex flex-col items-center">
@@ -258,63 +290,52 @@ export default function DashboardPage() {
           <DailyGoalRing size="sm" minutesLoggedOverride={dailyMinutes} minutesTargetOverride={210} hideWrapperCard />
         </div>
 
-        {/* Card C — Mastered Topics */}
+        {/* Card C — Mastered Units */}
         <div className="card col-span-12 sm:col-span-6 lg:col-span-5 lg:col-start-8 lg:row-start-2 p-6 space-y-3 relative group">
           <div className="flex items-center justify-between mb-1">
             <h3 className="text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-1.5">
               <Trophy className="w-4 h-4 text-emerald-500 dark:text-emerald-400" />
-              Topics Mastered
+              Units Mastered
             </h3>
-            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 font-mono flex items-center gap-1">
-              <Sparkles className="w-3 h-3 text-emerald-500 dark:text-emerald-400" /> +2 today
-            </span>
           </div>
 
           <div className="flex items-end justify-between gap-4">
             <div>
               <div className="flex items-baseline gap-1">
                 <span className="text-4xl font-bold tracking-tight text-[var(--text-primary)] leading-none font-mono">
-                  {MOCK_STUDY_STATS.topicsMastered}
+                  {masteredUnitsCount}
                 </span>
                 <span className="text-sm font-semibold text-[var(--text-muted)] font-mono">
-                  /{MOCK_STUDY_STATS.totalTopics}
+                  /{totalUnitsCount}
                 </span>
               </div>
               <p className="text-xs text-[var(--text-secondary)] mt-1.5 font-medium flex items-center gap-1.5">
                 <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                  {Math.round((MOCK_STUDY_STATS.topicsMastered / MOCK_STUDY_STATS.totalTopics) * 100)}%
+                  {masteryPercent}%
                 </span>
-                <span>of curriculum complete</span>
+                <span>of syllabus complete</span>
               </p>
             </div>
 
             <div className="ml-auto text-right space-y-1.5">
               <div className="flex items-center gap-2 justify-end text-xs">
-                <span className="text-[var(--text-secondary)] font-medium">Quiz accuracy</span>
+                <span className="text-[var(--text-secondary)] font-medium">Subjects</span>
                 <span className="px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/25 font-bold font-mono">
-                  {MOCK_STUDY_STATS.quizAccuracyPercent}%
-                </span>
-              </div>
-              <div className="flex items-center gap-2 justify-end text-xs">
-                <span className="text-[var(--text-secondary)] font-medium">Cohort rank</span>
-                <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25 font-bold font-mono">
-                  Top 5%
+                  {subjects.length}
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Glowing Animated Progress Bar */}
           <div className="space-y-1 pt-1">
             <div className="w-full h-2.5 rounded-full bg-[var(--input-bg)] overflow-hidden p-0.5 border border-[var(--border-subtle)] relative">
               <div
                 className="h-full bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-400 rounded-full transition-all duration-1000 ease-out shadow-[0_0_10px_rgba(16,185,129,0.4)]"
-                style={{ width: `${(MOCK_STUDY_STATS.topicsMastered / MOCK_STUDY_STATS.totalTopics) * 100}%` }}
+                style={{ width: `${masteryPercent}%` }}
               />
             </div>
             <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] pt-0.5 font-medium">
-              <span>Breakdown: 12 DSA · 8 Chem · 5 CN · 3 DBMS</span>
-              <span className="text-emerald-600 dark:text-emerald-400 font-semibold">14 remaining</span>
+              <span>{totalUnitsCount > 0 ? `${totalUnitsCount - masteredUnitsCount} units remaining` : "Add subjects to track syllabus mastery"}</span>
             </div>
           </div>
         </div>
@@ -338,63 +359,69 @@ export default function DashboardPage() {
             </Link>
           </div>
           <div className="space-y-1.5">
-            {tasks.slice(0, 4).map((task) => (
-              <button
-                key={task.id}
-                type="button"
-                onClick={() => toggleTask(task.id)}
-                className={cn(
-                  "w-full text-left px-2.5 py-2 rounded-xl border transition-all flex items-center gap-2.5",
-                  task.completed
-                    ? "bg-emerald-500/10 border-emerald-500/30 opacity-70"
-                    : "bg-[var(--bg-elevated)]/60 hover:bg-[var(--bg-elevated)] border-[var(--border-card)]"
-                )}
-              >
-                <span
+            {tasks.length === 0 ? (
+              <div className="py-6 text-center text-xs text-[var(--text-muted)]">
+                No tasks scheduled yet. Open Planner to add study tasks.
+              </div>
+            ) : (
+              tasks.slice(0, 4).map((task) => (
+                <button
+                  key={task.id}
+                  type="button"
+                  onClick={() => toggleTask(task.id)}
                   className={cn(
-                    "flex items-center justify-center w-4 h-4 rounded border shrink-0",
+                    "w-full text-left px-2.5 py-2 rounded-xl border transition-all flex items-center gap-2.5",
                     task.completed
-                      ? "bg-emerald-500 border-emerald-400"
-                      : "border-[var(--border-card)]"
+                      ? "bg-emerald-500/10 border-emerald-500/30 opacity-70"
+                      : "bg-[var(--bg-elevated)]/60 hover:bg-[var(--bg-elevated)] border-[var(--border-card)]"
                   )}
                 >
-                  {task.completed && <CheckCircle2 className="w-3 h-3 text-black" />}
-                </span>
-                <span
-                  className="w-1 h-6 rounded-full shrink-0"
-                  style={{ backgroundColor: task.subjectColor, opacity: 0.7 }}
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className="px-1.5 py-px rounded text-[9px] font-bold"
-                      style={{
-                        backgroundColor: `${task.subjectColor}18`,
-                        color: task.subjectColor,
-                      }}
-                    >
-                      {task.subjectName}
-                    </span>
-                    <span className="text-[10px] text-[var(--text-muted)] font-mono">{task.dueText}</span>
-                    {task.isHighPriority && (
-                      <Zap className="w-2.5 h-2.5 text-rose-400 shrink-0" />
-                    )}
-                  </div>
-                  <p
+                  <span
                     className={cn(
-                      "text-xs font-semibold mt-0.5 truncate",
-                      task.completed ? "line-through text-[var(--text-muted)]" : "text-[var(--text-primary)]"
+                      "flex items-center justify-center w-4 h-4 rounded border shrink-0",
+                      task.completed
+                        ? "bg-emerald-500 border-emerald-400"
+                        : "border-[var(--border-card)]"
                     )}
                   >
-                    {task.topicTitle}
-                  </p>
-                </div>
-              </button>
-            ))}
+                    {task.completed && <CheckCircle2 className="w-3 h-3 text-black" />}
+                  </span>
+                  <span
+                    className="w-1 h-6 rounded-full shrink-0"
+                    style={{ backgroundColor: task.subjectColor, opacity: 0.7 }}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className="px-1.5 py-px rounded text-[9px] font-bold"
+                        style={{
+                          backgroundColor: `${task.subjectColor}18`,
+                          color: task.subjectColor,
+                        }}
+                      >
+                        {task.subjectName}
+                      </span>
+                      <span className="text-[10px] text-[var(--text-muted)] font-mono">{task.dueText}</span>
+                      {task.isHighPriority && (
+                        <Zap className="w-2.5 h-2.5 text-rose-400 shrink-0" />
+                      )}
+                    </div>
+                    <p
+                      className={cn(
+                        "text-xs font-semibold mt-0.5 truncate",
+                        task.completed ? "line-through text-[var(--text-muted)]" : "text-[var(--text-primary)]"
+                      )}
+                    >
+                      {task.topicTitle}
+                    </p>
+                  </div>
+                </button>
+              ))
+            )}
           </div>
           <div className="flex items-center justify-between pt-2 border-t border-[var(--border-card)] text-[11px]">
             <span className="text-[var(--text-muted)]">
-              {completedCount}/{tasks.length} done · {(completedCount / tasks.length * 100).toFixed(0)}%
+              {completedCount}/{tasks.length} done · {tasks.length > 0 ? ((completedCount / tasks.length) * 100).toFixed(0) : 0}%
             </span>
             <Link
               href="/planner"
@@ -418,13 +445,28 @@ export default function DashboardPage() {
             href="/subjects"
             className="text-xs font-semibold text-violet-600 dark:text-violet-400 hover:text-violet-500 flex items-center gap-1"
           >
-            All Subjects ({MOCK_SUBJECTS.length})
+            All Subjects ({subjects.length})
             <ChevronRight className="w-3.5 h-3.5" />
           </Link>
         </div>
 
+        {subjects.length === 0 ? (
+          <div className="card p-8 text-center space-y-3">
+            <BookOpen className="w-8 h-8 text-violet-400 mx-auto" />
+            <p className="text-sm font-bold text-[var(--text-primary)]">No subjects created yet</p>
+            <p className="text-xs text-[var(--text-muted)]">
+              Create your subjects to organize syllabus units, notes, and flashcards.
+            </p>
+            <Link
+              href="/subjects"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-colors"
+            >
+              Add Subjects
+            </Link>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {continueSubjects.map((subject) => (
+          {subjects.slice(0, 4).map((subject) => (
             <div
               key={subject.id}
               className="card-interactive relative overflow-hidden p-4 sm:p-5 flex flex-col justify-between"
@@ -492,6 +534,7 @@ export default function DashboardPage() {
             </div>
           ))}
         </div>
+        )}
       </section>
 
       {/* 5. Weekly Study Activity */}
@@ -506,10 +549,6 @@ export default function DashboardPage() {
               {weekHours.toFixed(1)} hrs logged this week · Avg {(weekHours / 7).toFixed(1)}h / day
             </p>
           </div>
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-            <ArrowUpRight className="w-3.5 h-3.5" />
-            +14% vs last week
-          </span>
         </div>
 
         <div className="relative pt-6 pb-2">
@@ -597,7 +636,7 @@ export default function DashboardPage() {
             <span className="w-2.5 h-2.5 rounded-full bg-gradient-to-r from-[#7C3AED] to-[#06B6D4]" />
             Today
           </span>
-          <span>Consistent Streak: {MOCK_USER.streakDays} Days</span>
+          <span>Consistent Streak: 0 Days</span>
         </div>
       </section>
 
@@ -618,8 +657,17 @@ export default function DashboardPage() {
           </Link>
         </div>
 
+        {documents.length === 0 ? (
+          <div className="card p-8 text-center space-y-3">
+            <FileText className="w-8 h-8 text-blue-400 mx-auto" />
+            <p className="text-sm font-bold text-[var(--text-primary)]">No documents uploaded yet</p>
+            <p className="text-xs text-[var(--text-muted)]">
+              Upload your PDFs, lecture slides, or import from Google Drive in the Upload Center.
+            </p>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {MOCK_RECENT_DOCUMENTS.map((doc) => (
+          {documents.slice(0, 4).map((doc) => (
             <div key={doc.id} className="card p-3.5 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="p-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-card)] shrink-0">
@@ -636,11 +684,6 @@ export default function DashboardPage() {
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                {doc.aiSummaryReady && (
-                  <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-cyan-500/15 text-cyan-400 border border-cyan-500/30">
-                    AI Ready
-                  </span>
-                )}
                 <Link
                   href={`/chat?doc=${doc.id}`}
                   className="p-2 rounded-xl text-[var(--text-muted)] hover:text-cyan-400 hover:bg-[var(--bg-elevated)]"
@@ -652,6 +695,7 @@ export default function DashboardPage() {
             </div>
           ))}
         </div>
+        )}
       </section>
     </div>
   );
@@ -661,70 +705,12 @@ export default function DashboardPage() {
    BENTO SUBCOMPONENTS
    ────────────────────────────────────────────────────────── */
 
-/* Sample 24-hour subject-split density (mimics what would come from backend) */
 const DENSITY_24H: Array<{
   hour: number;
   segments: Array<{ minutes: number; color: string; subject: string }>;
-}> = Array.from({ length: 24 }).map((_, hour) => {
-  switch (hour) {
-    case 8:
-      return { hour, segments: [{ minutes: 25, color: "#7C3AED", subject: "DSA" }] };
-    case 9:
-      return {
-        hour,
-        segments: [
-          { minutes: 30, color: "#10B981", subject: "Chem" },
-          { minutes: 22, color: "#06B6D4", subject: "CN" },
-        ],
-      };
-    case 10:
-      return { hour, segments: [{ minutes: 7, color: "#06B6D4", subject: "CN" }] };
-    case 11:
-      return {
-        hour,
-        segments: [
-          { minutes: 40, color: "#7C3AED", subject: "DSA" },
-          { minutes: 20, color: "#F59E0B", subject: "DBMS" },
-        ],
-      };
-    case 13:
-      return { hour, segments: [{ minutes: 40, color: "#F59E0B", subject: "DBMS" }] };
-    case 14:
-      return {
-        hour,
-        segments: [
-          { minutes: 20, color: "#10B981", subject: "Chem" },
-          { minutes: 15, color: "#EC4899", subject: "Math" },
-        ],
-      };
-    case 15:
-      return {
-        hour,
-        segments: [
-          { minutes: 30, color: "#7C3AED", subject: "DSA" },
-          { minutes: 28, color: "#06B6D4", subject: "CN" },
-        ],
-      };
-    case 16:
-      return { hour, segments: [{ minutes: 18, color: "#EC4899", subject: "Math" }] };
-    case 17:
-      return { hour, segments: [{ minutes: 44, color: "#10B981", subject: "Chem" }] };
-    case 19:
-      return { hour, segments: [{ minutes: 30, color: "#F59E0B", subject: "DBMS" }] };
-    case 20:
-      return {
-        hour,
-        segments: [
-          { minutes: 15, color: "#7C3AED", subject: "DSA" },
-          { minutes: 5, color: "#10B981", subject: "Chem" },
-        ],
-      };
-    default:
-      return { hour, segments: [] };
-  }
-});
+}> = Array.from({ length: 24 }).map((_, hour) => ({ hour, segments: [] }));
 
-function BentoDensityChart({ className }: { className?: string }) {
+function BentoDensityChart({ className, subjects }: { className?: string; subjects: Subject[] }) {
   const [hoveredSubject, setHoveredSubject] = useState<string | null>(null);
   const [showGuide, setShowGuide] = useState(false);
 
@@ -809,9 +795,6 @@ function BentoDensityChart({ className }: { className?: string }) {
               <span className="text-sm font-semibold text-[var(--text-secondary)]">{String(mins).padStart(2, "0")}m</span>
             </div>
           </div>
-          <span className="px-2 py-1 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25 text-[10px] font-bold flex items-center gap-1">
-            <Activity className="w-3 h-3" /> +14% vs yesterday
-          </span>
         </div>
       </div>
 
@@ -851,11 +834,16 @@ function BentoDensityChart({ className }: { className?: string }) {
       <div className="flex items-center justify-between gap-2 text-[11px] px-3 py-1.5 rounded-lg bg-[var(--input-bg)] border border-[var(--border-card)] text-[var(--text-secondary)] flex-wrap">
         <div className="flex items-center gap-x-4 gap-y-1.5 flex-wrap">
           <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-400">
-            <Zap className="w-3 h-3 text-amber-600 dark:text-amber-400" /> Peak: {String(peakHourObj.hour).padStart(2, "0")}:00 ({peakHourObj.minutes}m)
+            <Zap className="w-3 h-3 text-amber-600 dark:text-amber-400" />{" "}
+            {peakHourObj.minutes > 0
+              ? `Peak: ${String(peakHourObj.hour).padStart(2, "0")}:00 (${peakHourObj.minutes}m)`
+              : "No focus blocks logged today"}
           </span>
-          <span className="inline-flex items-center gap-1 font-semibold text-violet-700 dark:text-violet-300">
-            🎯 Top Focus: {topSubjectObj.name} ({Math.floor(topSubjectObj.minutes / 60)}h {topSubjectObj.minutes % 60}m)
-          </span>
+          {topSubjectObj.name && (
+            <span className="inline-flex items-center gap-1 font-semibold text-violet-700 dark:text-violet-300">
+              🎯 Top Focus: {topSubjectObj.name} ({Math.floor(topSubjectObj.minutes / 60)}h {topSubjectObj.minutes % 60}m)
+            </span>
+          )}
         </div>
         <span className="text-[10px] text-[var(--text-muted)] italic hidden sm:inline">
           Hover any bar for minute breakdown
@@ -982,32 +970,30 @@ function BentoDensityChart({ className }: { className?: string }) {
       <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[var(--border-card)]">
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">Subjects:</span>
-          {[
-            { color: "#7C3AED", label: "DSA", fullName: "DSA" },
-            { color: "#10B981", label: "Chemistry", fullName: "Chem" },
-            { color: "#06B6D4", label: "Networks", fullName: "CN" },
-            { color: "#F59E0B", label: "DBMS", fullName: "DBMS" },
-            { color: "#EC4899", label: "Mathematics", fullName: "Math" },
-          ].map((l) => (
-            <button
-              key={l.color}
-              type="button"
-              onMouseEnter={() => setHoveredSubject(l.fullName)}
-              onMouseLeave={() => setHoveredSubject(null)}
-              className={cn(
-                "inline-flex items-center gap-1.5 text-[10px] font-semibold px-2 py-0.5 rounded transition-all cursor-pointer",
-                hoveredSubject === l.fullName
-                  ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] ring-1 ring-[var(--border-hover)] shadow-sm scale-105"
-                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              )}
-            >
-              <span
-                className="w-2.5 h-2.5 rounded-sm shrink-0 transition-transform"
-                style={{ backgroundColor: l.color }}
-              />
-              {l.label}
-            </button>
-          ))}
+          {subjects.length === 0 ? (
+            <span className="text-[10px] text-[var(--text-muted)]">No subjects created yet</span>
+          ) : (
+            subjects.slice(0, 6).map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onMouseEnter={() => setHoveredSubject(s.code)}
+                onMouseLeave={() => setHoveredSubject(null)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 text-[10px] font-semibold px-2 py-0.5 rounded transition-all cursor-pointer",
+                  hoveredSubject === s.code
+                    ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] ring-1 ring-[var(--border-hover)] shadow-sm scale-105"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                )}
+              >
+                <span
+                  className="w-2.5 h-2.5 rounded-sm shrink-0 transition-transform"
+                  style={{ backgroundColor: s.color || "#6366F1" }}
+                />
+                {s.code}
+              </button>
+            ))
+          )}
         </div>
         <span className="text-[10px] text-[var(--text-muted)] font-mono">
           24h Timeline (00:00 – 23:59)
@@ -1028,13 +1014,7 @@ function BentoNextTwoHours({ className }: { className?: string }) {
   const nowMin = now.getHours() * 60 + now.getMinutes();
   const horizonMin = nowMin + 120;
 
-  const upcoming = useMemo(() => {
-    return [...MOCK_CALENDAR_EVENTS]
-      .map((ev) => ({ ev, start: parseStartMin(ev.timeSlot) }))
-      .filter((x) => x.start >= nowMin && x.start <= horizonMin)
-      .sort((a, b) => a.start - b.start)
-      .slice(0, 3);
-  }, []);
+  const upcoming: Array<{ ev: CalendarEvent; start: number }> = [];
 
   return (
     <div className={cn("card p-6 space-y-3", className)}>

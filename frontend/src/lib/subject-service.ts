@@ -1,21 +1,13 @@
 import { Subject } from "@/types";
-import { MOCK_SUBJECTS } from "@/lib/mock-data";
+import { getScopedKey } from "@/lib/user-storage";
+import {
+  fetchSubjectsFromCloud,
+  upsertSubjectToCloud,
+  deleteSubjectFromCloud,
+} from "@/lib/db-service";
 
-const STORAGE_KEY = "exam_buddy_user_subjects";
+const BASE_STORAGE_KEY = "exam_buddy_user_subjects";
 const CUSTOM_ONLY_KEY = "exam_buddy_custom_syllabus_only";
-
-const LEGACY_DUMMY_IDS = new Set([
-  "dsa",
-  "cn",
-  "dbms",
-  "os",
-  "math",
-  "dm",
-  "med-anat",
-  "law-const",
-  "com-acc",
-  "mgt-scm",
-]);
 
 export const DEFAULT_VIVA_COLORS = [
   "#6366F1", // Indigo
@@ -28,26 +20,20 @@ export const DEFAULT_VIVA_COLORS = [
   "#14B8A6", // Teal
 ];
 
-/**
- * Checks if the user is in custom syllabus mode (ignoring hardcoded presets).
- */
 export function isCustomSyllabusOnly(): boolean {
-  if (typeof window === "undefined") return false;
+  if (typeof window === "undefined") return true;
   try {
-    const val = localStorage.getItem(CUSTOM_ONLY_KEY);
-    return val === "true";
+    const val = localStorage.getItem(getScopedKey(CUSTOM_ONLY_KEY));
+    return val === null ? true : val === "true";
   } catch {
-    return false;
+    return true;
   }
 }
 
-/**
- * Sets whether the user only wants their custom syllabus.
- */
 export function setCustomSyllabusOnly(enabled: boolean): void {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(CUSTOM_ONLY_KEY, enabled ? "true" : "false");
+    localStorage.setItem(getScopedKey(CUSTOM_ONLY_KEY), enabled ? "true" : "false");
     window.dispatchEvent(new Event("exam_buddy_subjects_updated"));
   } catch (e) {
     console.error("Failed to set custom syllabus mode:", e);
@@ -55,41 +41,29 @@ export function setCustomSyllabusOnly(enabled: boolean): void {
 }
 
 /**
- * Gets all user subjects. If custom syllabus only is true, returns only user-defined subjects.
- * If user has saved subjects, returns them; otherwise returns MOCK_SUBJECTS as fallback.
+ * Gets all user-created subjects for the active user scope (fresh [] by default).
  */
 export function getUserSubjects(): Subject[] {
-  if (typeof window === "undefined") return MOCK_SUBJECTS;
+  if (typeof window === "undefined") return [];
 
   try {
-    const customOnly = isCustomSyllabusOnly();
-    const stored = localStorage.getItem(STORAGE_KEY);
-
-    if (stored) {
-      const parsed: Subject[] = JSON.parse(stored);
-      const filtered = parsed.filter((s) => !LEGACY_DUMMY_IDS.has(s.id));
-      if (filtered.length > 0) return filtered;
-      if (customOnly) return [];
-    }
-
-    if (customOnly) {
-      return [];
-    }
-
-    return MOCK_SUBJECTS;
+    const stored = localStorage.getItem(getScopedKey(BASE_STORAGE_KEY));
+    if (!stored) return [];
+    const parsed: Subject[] = JSON.parse(stored);
+    return Array.isArray(parsed) ? parsed : [];
   } catch (e) {
     console.error("Error loading user subjects:", e);
-    return MOCK_SUBJECTS;
+    return [];
   }
 }
 
 /**
- * Saves subjects to local storage and notifies subscribers.
+ * Saves subjects to user-scoped localStorage and notifies subscribers.
  */
 export function saveUserSubjects(subjects: Subject[]): void {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(subjects));
+    localStorage.setItem(getScopedKey(BASE_STORAGE_KEY), JSON.stringify(subjects));
     window.dispatchEvent(new Event("exam_buddy_subjects_updated"));
   } catch (e) {
     console.error("Failed to save subjects:", e);
@@ -97,7 +71,58 @@ export function saveUserSubjects(subjects: Subject[]): void {
 }
 
 /**
- * Adds a new custom subject.
+ * Pulls the signed-in user's subjects from Supabase and updates the local scoped cache.
+ */
+export async function syncSubjectsWithCloud(): Promise<Subject[]> {
+  const cloud = await fetchSubjectsFromCloud();
+  if (cloud !== null) {
+    saveUserSubjects(cloud);
+    return cloud;
+  }
+  return getUserSubjects();
+}
+
+/**
+ * Creates a subject locally and persists it to Supabase if signed in.
+ */
+export async function createUserSubjectWithSync(newSubject: Subject): Promise<Subject> {
+  const current = getUserSubjects();
+  saveUserSubjects([newSubject, ...current]);
+
+  const cloudSaved = await upsertSubjectToCloud(newSubject);
+  if (cloudSaved && cloudSaved.id !== newSubject.id) {
+    const latest = getUserSubjects().map((s) =>
+      s.id === newSubject.id ? cloudSaved : s
+    );
+    saveUserSubjects(latest);
+    return cloudSaved;
+  }
+  return newSubject;
+}
+
+/**
+ * Updates an existing subject locally and in Supabase if signed in.
+ */
+export async function updateUserSubjectWithSync(updatedSubject: Subject): Promise<void> {
+  const current = getUserSubjects();
+  const next = current.map((s) => (s.id === updatedSubject.id ? updatedSubject : s));
+  saveUserSubjects(next);
+  await upsertSubjectToCloud(updatedSubject);
+}
+
+/**
+ * Deletes a subject locally and from Supabase if signed in.
+ */
+export async function deleteUserSubjectWithSync(subjectId: string): Promise<Subject[]> {
+  const current = getUserSubjects();
+  const updated = current.filter((s) => s.id !== subjectId);
+  saveUserSubjects(updated);
+  await deleteSubjectFromCloud(subjectId);
+  return updated;
+}
+
+/**
+ * Adds a new custom subject by basic fields.
  */
 export function addUserSubject(newSubjectData: {
   name: string;
@@ -120,40 +145,35 @@ export function addUserSubject(newSubjectData: {
     semesterOrYear: newSubjectData.semesterOrYear || "Current Semester",
     color,
     accentColor: color,
-    examDate: "Saturday (Mock Interview)",
+    examDate: "TBD",
     units: [
       {
         id: `${id}-u1`,
         unitNumber: 1,
-        title: "Mock Interview Shortlist Questions",
-        topics: ["Shortlisted Viva Questions 1-10"],
-        status: "in_progress",
+        title: "Unit 1: Core Concepts",
+        topics: ["Key Topics"],
+        status: "not_started",
         progressPercentage: 0,
-        notesCount: 1,
-        flashcardsCount: 10,
+        notesCount: 0,
+        flashcardsCount: 0,
       },
     ],
   };
 
-  const updated = [...current, newSubject];
-  saveUserSubjects(updated);
-  setCustomSyllabusOnly(true);
+  void createUserSubjectWithSync(newSubject);
   return newSubject;
 }
 
-/**
- * Deletes a subject by ID.
- */
 export function deleteUserSubject(subjectId: string): Subject[] {
   const current = getUserSubjects();
   const updated = current.filter((s) => s.id !== subjectId);
   saveUserSubjects(updated);
+  void deleteSubjectFromCloud(subjectId);
   return updated;
 }
 
 /**
- * Configures the user's exact 5 subjects for Mock Interview in one click.
- * This completely wipes any unwanted presets and sets ONLY these 5 subjects.
+ * Configures up to 5 subjects at once and syncs them to Supabase if signed in.
  */
 export function configureMy5Subjects(subjectNames: string[]): Subject[] {
   const newSubjects: Subject[] = subjectNames
@@ -161,7 +181,7 @@ export function configureMy5Subjects(subjectNames: string[]): Subject[] {
     .map((name, idx) => {
       const color = DEFAULT_VIVA_COLORS[idx % DEFAULT_VIVA_COLORS.length];
       const code = name.replace(/[^A-Za-z]/g, "").slice(0, 4).toUpperCase() || `SUB${idx + 1}`;
-      const id = `mi-subj-${idx + 1}-${Date.now()}`;
+      const id = `subj-${idx + 1}-${Date.now()}`;
 
       return {
         id,
@@ -169,26 +189,39 @@ export function configureMy5Subjects(subjectNames: string[]): Subject[] {
         title: name.trim(),
         code,
         degree: "Engineering",
-        semesterOrYear: "Mock Interview 2026",
+        semesterOrYear: "Current Semester",
         color,
         accentColor: color,
-        examDate: "Saturday (Mock Interview)",
+        examDate: "TBD",
+        totalUnits: 1,
+        completedUnits: 0,
+        totalTopics: 1,
+        masteredTopics: 0,
         units: [
           {
             id: `${id}-u1`,
             unitNumber: 1,
-            title: "Shortlisted Viva Questions",
-            topics: ["10 Expected Viva Questions"],
-            status: "in_progress",
+            title: "Unit 1: Key Topics & Shortlist",
+            topics: ["Core Exam Topics"],
+            status: "not_started",
             progressPercentage: 0,
-            notesCount: 1,
-            flashcardsCount: 10,
+            notesCount: 0,
+            flashcardsCount: 0,
           },
         ],
       };
     });
 
   saveUserSubjects(newSubjects);
-  setCustomSyllabusOnly(true);
+  newSubjects.forEach((subj) => {
+    void upsertSubjectToCloud(subj).then((cloudSaved) => {
+      if (cloudSaved && cloudSaved.id !== subj.id) {
+        const latest = getUserSubjects().map((s) =>
+          s.id === subj.id ? cloudSaved : s
+        );
+        saveUserSubjects(latest);
+      }
+    });
+  });
   return newSubjects;
 }

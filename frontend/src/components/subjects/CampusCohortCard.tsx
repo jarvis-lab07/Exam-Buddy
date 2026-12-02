@@ -12,7 +12,7 @@ export function CampusCohortCard() {
   useEffect(() => {
     async function loadCohortData() {
       const [boardData, poolData] = await Promise.all([
-        fetchDepartmentLeaderboard('VJTI Mumbai', 'Computer Engineering'),
+        fetchDepartmentLeaderboard(),
         fetchCohortKnowledgePool(),
       ]);
       setLeaderboard(boardData);
@@ -21,6 +21,10 @@ export function CampusCohortCard() {
     }
     loadCohortData();
   }, []);
+
+  if (loading || (leaderboard.length === 0 && resources.length === 0)) {
+    return null;
+  }
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 my-6">
@@ -35,7 +39,7 @@ export function CampusCohortCard() {
               <h3 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
                 Campus Cohort Knowledge Pool
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-semibold border border-indigo-500/30">
-                  VJTI CS 2026
+                  Campus Cohort
                 </span>
               </h3>
               <p className="text-xs text-[var(--text-muted)]">Crowdsourced lecture notes & verified PYQs from your classmates</p>

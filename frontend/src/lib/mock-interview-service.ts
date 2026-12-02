@@ -2,6 +2,7 @@ import { Flashcard, Subject } from "@/types";
 import { executeAISearch } from "@/lib/ai-service";
 import { FACULTY_DATA_BY_SUBJECT } from "./viva-faculty-data";
 import { getUserSubjects } from "./subject-service";
+import { getScopedKey } from "./user-storage";
 
 const FLASHCARDS_STORAGE_KEY = "exam_buddy_flashcards";
 
@@ -447,12 +448,12 @@ export function purgeCorruptedFlashcards(): Flashcard[] {
   if (typeof window === "undefined") return [];
 
   try {
-    const userSubjects = getUserSubjects();
-    const stored = localStorage.getItem(FLASHCARDS_STORAGE_KEY);
-    let parsed: Flashcard[] = stored ? JSON.parse(stored) : [];
+    const stored = localStorage.getItem(getScopedKey(FLASHCARDS_STORAGE_KEY));
+    if (!stored) return [];
+    const parsed: Flashcard[] = JSON.parse(stored);
+    if (!Array.isArray(parsed)) return [];
     let hasChanges = false;
 
-    // Filter out binary corruption and legacy dummy subjects
     const LEGACY_DUMMY_IDS = new Set(["dsa", "cn", "dbms", "os", "math", "dm"]);
     let cleaned = parsed.filter(
       (c) =>
@@ -461,41 +462,6 @@ export function purgeCorruptedFlashcards(): Flashcard[] {
         !LEGACY_DUMMY_IDS.has(c.subjectId)
     );
 
-    // Auto-heal Business Intelligence if it suffered the old Q1/Q2 merge bug (or has 9 cards instead of 10)
-    const busiSubject = userSubjects.find(
-      (s) => s.code.toUpperCase().includes("BUSI") || s.name.toLowerCase().includes("business")
-    );
-    const busiCards = cleaned.filter((c) => c.subjectCode.toUpperCase().includes("BUSI") || c.subjectName.toLowerCase().includes("business"));
-    const hasMergedBusiBug = busiCards.some(
-      (c) =>
-        c.question.includes("What are the major components of a BI architecture") &&
-        c.question.includes("Explain the difference between a data lake")
-    );
-
-    if (busiSubject && (hasMergedBusiBug || busiCards.length === 9 || busiCards.length === 0)) {
-      cleaned = cleaned.filter(
-        (c) => !c.subjectCode.toUpperCase().includes("BUSI") && !c.subjectName.toLowerCase().includes("business")
-      );
-      const seedBusi = getVerifiedCardsForSubject(busiSubject);
-      cleaned.push(...seedBusi);
-      hasChanges = true;
-    }
-
-    // Auto-seed any configured user subject that has 0 cards
-    for (const subj of userSubjects) {
-      const existingSubjCards = cleaned.filter(
-        (c) => c.subjectId === subj.id || c.subjectCode.toUpperCase() === subj.code.toUpperCase()
-      );
-      if (existingSubjCards.length === 0) {
-        const seedCards = getVerifiedCardsForSubject(subj);
-        if (seedCards.length > 0) {
-          cleaned.push(...seedCards);
-          hasChanges = true;
-        }
-      }
-    }
-
-    // Format all answers with formatAnswerForRevision
     cleaned = cleaned.map((c) => {
       const formatted = formatAnswerForRevision(c.answer, c.question);
       if (formatted !== c.answer) {
@@ -506,7 +472,7 @@ export function purgeCorruptedFlashcards(): Flashcard[] {
     });
 
     if (cleaned.length !== parsed.length || hasChanges) {
-      localStorage.setItem(FLASHCARDS_STORAGE_KEY, JSON.stringify(cleaned));
+      localStorage.setItem(getScopedKey(FLASHCARDS_STORAGE_KEY), JSON.stringify(cleaned));
       window.dispatchEvent(new Event("exam_buddy_flashcards_updated"));
     }
     return cleaned;
@@ -523,11 +489,11 @@ export function deleteCardsForSubject(subjectId: string): void {
   if (typeof window === "undefined") return;
 
   try {
-    const stored = localStorage.getItem(FLASHCARDS_STORAGE_KEY);
+    const stored = localStorage.getItem(getScopedKey(FLASHCARDS_STORAGE_KEY));
     if (!stored) return;
     const parsed: Flashcard[] = JSON.parse(stored);
     const filtered = parsed.filter((c) => c.subjectId !== subjectId);
-    localStorage.setItem(FLASHCARDS_STORAGE_KEY, JSON.stringify(filtered));
+    localStorage.setItem(getScopedKey(FLASHCARDS_STORAGE_KEY), JSON.stringify(filtered));
     window.dispatchEvent(new Event("exam_buddy_flashcards_updated"));
   } catch (e) {
     console.error("Failed to delete cards for subject:", e);

@@ -19,8 +19,10 @@ export function CohortLeaderboard() {
   useEffect(() => {
     async function loadCohortData() {
       setLoading(true);
+      const college = user?.user_metadata?.college || '';
+      const branch = user?.user_metadata?.department || user?.user_metadata?.branch || '';
       const [lbData, poolData] = await Promise.all([
-        fetchDepartmentLeaderboard('VJTI Mumbai', 'Computer Engineering'),
+        fetchDepartmentLeaderboard(college, branch),
         fetchCohortKnowledgePool(),
       ]);
       setLeaderboard(lbData);
@@ -28,7 +30,19 @@ export function CohortLeaderboard() {
       setLoading(false);
     }
     loadCohortData();
-  }, []);
+  }, [user]);
+
+  if (loading || (leaderboard.length === 0 && resources.length === 0)) {
+    return null;
+  }
+
+  const cohortLabel = [
+    user?.user_metadata?.college,
+    user?.user_metadata?.department || user?.user_metadata?.branch,
+    user?.user_metadata?.currentYear,
+  ]
+    .filter(Boolean)
+    .join(' · ') || 'Campus Cohort';
 
   return (
     <div className="space-y-6">
@@ -38,7 +52,7 @@ export function CohortLeaderboard() {
           <div>
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-semibold mb-2">
               <Users className="w-3.5 h-3.5" />
-              <span>Campus Cohort: VJTI Mumbai · Computer Engg (2nd Year)</span>
+              <span>Campus Cohort: {cohortLabel}</span>
             </div>
             <h2 className="text-xl sm:text-2xl font-bold text-theme-primary">
               Classroom Study Streak & Knowledge Pool 🏆

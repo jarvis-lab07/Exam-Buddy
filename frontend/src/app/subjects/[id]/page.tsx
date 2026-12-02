@@ -22,8 +22,14 @@ import {
   UploadCloud,
   Bot,
 } from "lucide-react";
-import { MOCK_SUBJECTS } from "@/lib/mock-data";
-import { getUserSubjects, saveUserSubjects } from "@/lib/subject-service";
+import {
+  getUserSubjects,
+  syncSubjectsWithCloud,
+  createUserSubjectWithSync,
+  updateUserSubjectWithSync,
+  deleteUserSubjectWithSync,
+} from "@/lib/subject-service";
+import { useAuth } from "@/contexts/AuthContext";
 import { UnitListItem } from "@/components/subjects/UnitListItem";
 import { PyqFrequencyModal } from "@/components/subjects/PyqFrequencyModal";
 import { ExamAnswerStructurerModal } from "@/components/subjects/ExamAnswerStructurerModal";
@@ -37,7 +43,8 @@ export default function SubjectDetailPage({
 }) {
   const router = useRouter();
   const resolvedParams = use(params);
-  const [subjectsState, setSubjectsState] = useState<Subject[]>(MOCK_SUBJECTS);
+  const { user } = useAuth();
+  const [subjectsState, setSubjectsState] = useState<Subject[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [isPyqOpen, setIsPyqOpen] = useState(false);
@@ -45,20 +52,47 @@ export default function SubjectDetailPage({
 
   useEffect(() => {
     const load = () => {
-      const list = getUserSubjects();
-      if (list && list.length > 0) {
-        setSubjectsState(list);
-      }
+      setSubjectsState(getUserSubjects());
     };
     load();
+    void syncSubjectsWithCloud().then((synced) => {
+      setSubjectsState(synced);
+    });
     window.addEventListener("exam_buddy_subjects_updated", load);
     return () => window.removeEventListener("exam_buddy_subjects_updated", load);
-  }, []);
+  }, [user]);
 
   const subject = useMemo(
-    () => subjectsState.find((s) => s.id === resolvedParams.id) || subjectsState[0] || MOCK_SUBJECTS[0],
+    () => subjectsState.find((s) => s.id === resolvedParams.id),
     [subjectsState, resolvedParams.id]
   );
+
+  if (!subject) {
+    return (
+      <div className="space-y-6 pb-16 max-w-2xl mx-auto pt-8">
+        <Link
+          href="/subjects"
+          className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          Back to All Subjects
+        </Link>
+        <div className="glass-card p-10 rounded-2xl border border-[var(--border-card)] text-center space-y-3">
+          <BookOpen className="w-8 h-8 text-violet-400 mx-auto" />
+          <h2 className="text-lg font-bold text-[var(--text-primary)]">Subject not found</h2>
+          <p className="text-xs text-[var(--text-muted)]">
+            Create or select one of your subjects from the Subjects explorer.
+          </p>
+          <Link
+            href="/subjects"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-colors"
+          >
+            Go to Subjects
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   const units = subject.units || [];
   const subjectColor = subject.color || subject.accentColor || "#6366F1";
@@ -69,19 +103,21 @@ export default function SubjectDetailPage({
 
   const totalProgress = units.length > 0
     ? Math.round(units.reduce((acc, u) => acc + u.progressPercentage, 0) / units.length)
-    : 65;
+    : 0;
 
   const handleRemoveUnit = (subjectId: string, unitId: string) => {
     setSubjectsState((prev) =>
       prev.map((s) => {
         if (s.id !== subjectId) return s;
         const nextUnits = (s.units || []).filter((u) => u.id !== unitId);
-        return {
+        const updated = {
           ...s,
           units: nextUnits,
           totalUnits: nextUnits.length,
           totalTopics: nextUnits.length * 3,
         };
+        void updateUserSubjectWithSync(updated);
+        return updated;
       })
     );
   };
@@ -90,7 +126,7 @@ export default function SubjectDetailPage({
     setSubjectsState((prev) =>
       prev.map((s) => {
         if (s.id !== subjectId) return s;
-        return {
+        const updated = {
           ...s,
           units: (s.units || []).map((u) => {
             if (u.id !== unitId) return u;
@@ -100,6 +136,8 @@ export default function SubjectDetailPage({
             return { ...u, status: "mastered" as const, progressPercentage: 100 };
           }),
         };
+        void updateUserSubjectWithSync(updated);
+        return updated;
       })
     );
   };
@@ -121,32 +159,35 @@ export default function SubjectDetailPage({
       })),
     };
     setSubjectsState((prev) => [copy, ...prev]);
+    void createUserSubjectWithSync(copy);
     router.push(`/subjects/${copy.id}`);
   };
 
   const handleMarkExamDone = () => {
     setSubjectsState((prev) =>
-      prev.map((s) =>
-        s.id === subject.id
-          ? {
-              ...s,
-              completedUnits: s.units?.length || s.totalUnits || 0,
-              masteredTopics: s.totalTopics || 0,
-              units: (s.units || []).map((u) => ({
-                ...u,
-                status: "mastered" as const,
-                progressPercentage: 100,
-              })),
-              category: `${s.category || ""}`.trim() || "Completed Course",
-            }
-          : s
-      )
+      prev.map((s) => {
+        if (s.id !== subject.id) return s;
+        const updated = {
+          ...s,
+          completedUnits: s.units?.length || s.totalUnits || 0,
+          masteredTopics: s.totalTopics || 0,
+          units: (s.units || []).map((u) => ({
+            ...u,
+            status: "mastered" as const,
+            progressPercentage: 100,
+          })),
+          category: `${s.category || ""}`.trim() || "Completed Course",
+        };
+        void updateUserSubjectWithSync(updated);
+        return updated;
+      })
     );
     setMenuOpen(false);
   };
 
   const handleDeleteSubject = () => {
     setSubjectsState((prev) => prev.filter((s) => s.id !== subject.id));
+    void deleteUserSubjectWithSync(subject.id);
     router.push("/subjects");
   };
 

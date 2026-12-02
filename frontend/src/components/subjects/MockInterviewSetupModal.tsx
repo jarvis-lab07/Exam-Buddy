@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import {
   getUserSubjects,
+  saveUserSubjects,
   configureMy5Subjects,
   isCustomSyllabusOnly,
   setCustomSyllabusOnly,
@@ -78,9 +79,8 @@ export function MockInterviewSetupModal({
   };
 
   const handleResetToPresets = () => {
-    setCustomSyllabusOnly(false);
-    localStorage.removeItem("exam_buddy_user_subjects");
-    window.dispatchEvent(new Event("exam_buddy_subjects_updated"));
+    setCustomSyllabusOnly(true);
+    saveUserSubjects([]);
     onClose();
   };
 

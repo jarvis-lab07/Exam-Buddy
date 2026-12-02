@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   CalendarDays,
   X,
@@ -10,8 +10,8 @@ import {
   Tag,
   CheckCircle2,
 } from "lucide-react";
-import { MOCK_SUBJECTS } from "@/lib/mock-data";
-import { StudyTask } from "@/types";
+import { getUserSubjects } from "@/lib/subject-service";
+import { StudyTask, Subject } from "@/types";
 
 interface AddTaskModalProps {
   isOpen: boolean;
@@ -20,15 +20,28 @@ interface AddTaskModalProps {
 }
 
 export function AddTaskModal({ isOpen, onClose, onTaskAdded }: AddTaskModalProps) {
-  const [subjectId, setSubjectId] = useState<string>("dsa");
+  const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [subjectId, setSubjectId] = useState<string>("general");
   const [title, setTitle] = useState("");
   const [taskType, setTaskType] = useState<StudyTask["type"]>("revision");
   const [dueText, setDueText] = useState("Today, 6:00 PM");
   const [isHighPriority, setIsHighPriority] = useState(false);
 
+  useEffect(() => {
+    if (isOpen) {
+      const list = getUserSubjects();
+      setSubjects(list);
+      if (list.length > 0) {
+        setSubjectId(list[0].id);
+      } else {
+        setSubjectId("general");
+      }
+    }
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
-  const selectedSubject = MOCK_SUBJECTS.find((s) => s.id === subjectId) || MOCK_SUBJECTS[0];
+  const selectedSubject = subjects.find((s) => s.id === subjectId);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -36,9 +49,9 @@ export function AddTaskModal({ isOpen, onClose, onTaskAdded }: AddTaskModalProps
 
     const newTask: StudyTask = {
       id: `task-${Date.now()}`,
-      subjectId: selectedSubject.id,
-      subjectName: selectedSubject.name.split(" ")[0],
-      subjectColor: selectedSubject.color,
+      subjectId: selectedSubject?.id || "general",
+      subjectName: selectedSubject ? (selectedSubject.name || selectedSubject.title || "Study").split(" ")[0] : "General",
+      subjectColor: selectedSubject?.color || "#6366F1",
       topicTitle: title.trim(),
       type: taskType,
       dueText: dueText.trim() || "Today",
@@ -102,11 +115,15 @@ export function AddTaskModal({ isOpen, onClose, onTaskAdded }: AddTaskModalProps
                 onChange={(e) => setSubjectId(e.target.value)}
                 className="w-full h-10 px-3 rounded-xl bg-[var(--input-bg)] border border-[var(--input-border)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-amber-500/50"
               >
-                {MOCK_SUBJECTS.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.code}: {s.name}
-                  </option>
-                ))}
+                {subjects.length === 0 ? (
+                  <option value="general">General Study</option>
+                ) : (
+                  subjects.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.code}: {s.name || s.title}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
 
