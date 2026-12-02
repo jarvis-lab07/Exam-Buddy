@@ -20,9 +20,12 @@ import {
   ExternalLink,
   Copy,
   Check,
+  Users,
 } from "lucide-react";
 import { DocumentUploadItem, DocumentCategory } from "@/types";
 import { shareGoogleDriveFile } from "@/lib/google-drive-service";
+import { shareDocumentWithCohort } from "@/lib/cohort-service";
+import { readScopedJson, writeScopedJson } from "@/lib/user-storage";
 
 interface DocumentLibraryProps {
   documents: DocumentUploadItem[];
@@ -34,7 +37,29 @@ export function DocumentLibrary({ documents, onDeleteDocument }: DocumentLibrary
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [activePreviewDoc, setActivePreviewDoc] = useState<DocumentUploadItem | null>(null);
   const [copiedDocId, setCopiedDocId] = useState<string | null>(null);
+  const [sharingDocId, setSharingDocId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const handleToggleClassShare = async (doc: DocumentUploadItem) => {
+    setSharingDocId(doc.id);
+    const nextShare = !doc.isShared;
+    const res = await shareDocumentWithCohort(doc, nextShare);
+    if (res.success) {
+      const stored = readScopedJson<DocumentUploadItem[]>("exam_buddy_documents", []);
+      const updated = stored.map((d) => (d.id === doc.id ? { ...d, isShared: nextShare } : d));
+      writeScopedJson("exam_buddy_documents", updated);
+      window.dispatchEvent(new Event("exam_buddy_documents_updated"));
+      setToastMessage(
+        nextShare
+          ? `Shared "${doc.title}" with your Class Cohort & Friends!`
+          : `Removed "${doc.title}" from Class Cohort pool.`
+      );
+    } else {
+      setToastMessage(res.error || "Please sign in and complete your College/Branch/Div profile to share.");
+    }
+    setSharingDocId(null);
+    setTimeout(() => setToastMessage(null), 4000);
+  };
 
   const handleShareDocument = async (doc: DocumentUploadItem) => {
     const driveUrl = (doc as any).driveUrl || (doc as any).driveWebLink;
@@ -260,6 +285,27 @@ export function DocumentLibrary({ documents, onDeleteDocument }: DocumentLibrary
                       <span>Drive</span>
                     </a>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleClassShare(doc)}
+                    disabled={sharingDocId === doc.id}
+                    className={`h-7 px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-1 transition-colors ${
+                      doc.isShared
+                        ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/35"
+                        : "bg-violet-600/15 hover:bg-violet-600/25 text-violet-400 border-violet-500/30"
+                    }`}
+                    title="Share or unshare this note with classmates in your College, Branch & Division"
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    <span>
+                      {sharingDocId === doc.id
+                        ? "Saving..."
+                        : doc.isShared
+                        ? "Shared in Class"
+                        : "Share to Class"}
+                    </span>
+                  </button>
 
                   <button
                     type="button"

@@ -22,6 +22,7 @@ import {
 import { UserProfile } from "@/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { createClient } from "@/lib/supabase/client";
+import { upsertProfileToCloud } from "@/lib/db-service";
 import { isDriveConnectedInStorage } from "@/lib/google-drive-service";
 
 interface ProfileEditModalProps {
@@ -68,6 +69,8 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
             prnNumber: formData.prnNumber,
           },
         });
+        await upsertProfileToCloud(formData);
+        window.dispatchEvent(new Event("exambuddy-profile-updated"));
       } catch (err) {
         console.error("[Profile Supabase Sync Error]", err);
       }

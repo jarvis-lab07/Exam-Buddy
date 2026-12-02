@@ -353,9 +353,12 @@ ALTER TABLE public.study_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.study_tasks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.campus_cohorts ENABLE ROW LEVEL SECURITY;
 
--- Profiles: Public read (for leaderboard/cohorts), user can update own profile
+-- Profiles: Only real authenticated registered students can view profiles; user manages own profile
 DROP POLICY IF EXISTS "Public profiles can be viewed by all" ON public.profiles;
-CREATE POLICY "Public profiles can be viewed by all" ON public.profiles FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Registered students can view profiles" ON public.profiles;
+CREATE POLICY "Registered students can view profiles" ON public.profiles FOR SELECT USING (auth.uid() IS NOT NULL);
+DROP POLICY IF EXISTS "Users can insert own profile" ON public.profiles;
+CREATE POLICY "Users can insert own profile" ON public.profiles FOR INSERT WITH CHECK (auth.uid() = id);
 DROP POLICY IF EXISTS "Users can update own profile" ON public.profiles;
 CREATE POLICY "Users can update own profile" ON public.profiles FOR UPDATE USING (auth.uid() = id);
 
@@ -434,5 +437,155 @@ CREATE POLICY "Users can manage their own drive connection"
 ALTER TABLE public.documents 
   ADD COLUMN IF NOT EXISTS source_type TEXT DEFAULT 'local_upload' CHECK (source_type IN ('local_upload', 'google_drive')),
   ADD COLUMN IF NOT EXISTS drive_file_id TEXT,
-  ADD COLUMN IF NOT EXISTS drive_web_link TEXT;
+  ADD COLUMN IF NOT EXISTS drive_web_link TEXT,
+  ADD COLUMN IF NOT EXISTS is_shared BOOLEAN DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS cohort_key TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS college_name TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS branch TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS division TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS year_or_semester TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS shared_by_name TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS shared_by_handle TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS subject_name TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS subject_code TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS summary TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS raw_text TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS download_count INT DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS shared_at TIMESTAMPTZ;
+
+-- ====================================================================
+-- REAL REGISTERED COHORT, LIVE STUDY PRESENCE & FRIENDS SYSTEM
+-- ====================================================================
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS division TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS semester TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS cohort_key TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS is_studying_now BOOLEAN DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS current_study_subject TEXT DEFAULT '',
+  ADD COLUMN IF NOT EXISTS current_study_started_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ DEFAULT NOW();
+
+CREATE INDEX IF NOT EXISTS profiles_cohort_key_idx ON public.profiles (cohort_key);
+CREATE INDEX IF NOT EXISTS profiles_studying_now_idx ON public.profiles (is_studying_now) WHERE is_studying_now = TRUE;
+CREATE INDEX IF NOT EXISTS documents_shared_cohort_idx ON public.documents (cohort_key, is_shared) WHERE is_shared = TRUE;
+
+-- 16. Friend Connections Table (Real registered students only)
+CREATE TABLE IF NOT EXISTS public.friend_connections (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  requester_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  addressee_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'declined')),
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW(),
+  CONSTRAINT friend_no_self CHECK (requester_id <> addressee_id),
+  UNIQUE (requester_id, addressee_id)
+);
+
+ALTER TABLE public.friend_connections ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Users can view their own friend connections" ON public.friend_connections;
+CREATE POLICY "Users can view their own friend connections" ON public.friend_connections
+  FOR SELECT USING (auth.uid() = requester_id OR auth.uid() = addressee_id);
+
+DROP POLICY IF EXISTS "Users can send friend requests" ON public.friend_connections;
+CREATE POLICY "Users can send friend requests" ON public.friend_connections
+  FOR INSERT WITH CHECK (auth.uid() = requester_id);
+
+DROP POLICY IF EXISTS "Participants can update friend connections" ON public.friend_connections;
+CREATE POLICY "Participants can update friend connections" ON public.friend_connections
+  FOR UPDATE USING (auth.uid() = requester_id OR auth.uid() = addressee_id);
+
+DROP POLICY IF EXISTS "Participants can delete friend connections" ON public.friend_connections;
+CREATE POLICY "Participants can delete friend connections" ON public.friend_connections
+  FOR DELETE USING (auth.uid() = requester_id OR auth.uid() = addressee_id);
+
+-- Shared Documents RLS: Classmates in the same cohort_key OR accepted friends can view shared notes
+DROP POLICY IF EXISTS "Cohort classmates and friends can view shared documents" ON public.documents;
+CREATE POLICY "Cohort classmates and friends can view shared documents" ON public.documents
+  FOR SELECT USING (
+    auth.uid() IS NOT NULL
+    AND is_shared = TRUE
+    AND (
+      (
+        cohort_key <> ''
+        AND cohort_key = (SELECT p.cohort_key FROM public.profiles p WHERE p.id = auth.uid())
+      )
+      OR EXISTS (
+        SELECT 1 FROM public.friend_connections fc
+        WHERE fc.status = 'accepted'
+          AND (
+            (fc.requester_id = auth.uid() AND fc.addressee_id = documents.user_id)
+            OR (fc.addressee_id = auth.uid() AND fc.requester_id = documents.user_id)
+          )
+      )
+    )
+  );
+
+-- Safe counter increment RPC for shared notes downloads / AI syncs
+CREATE OR REPLACE FUNCTION public.increment_shared_doc_download(doc_id TEXT)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RETURN;
+  END IF;
+  UPDATE public.documents
+  SET download_count = COALESCE(download_count, 0) + 1
+  WHERE id = doc_id AND is_shared = TRUE;
+END;
+$$;
+
+-- 17. Direct Friend Chat Messages (Between accepted registered friends only)
+CREATE TABLE IF NOT EXISTS public.friend_messages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  connection_id UUID NOT NULL REFERENCES public.friend_connections(id) ON DELETE CASCADE,
+  sender_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  receiver_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  message TEXT NOT NULL,
+  message_type TEXT NOT NULL DEFAULT 'text' CHECK (message_type IN ('text', 'note_share', 'study_invite')),
+  shared_doc_id TEXT,
+  is_read BOOLEAN DEFAULT FALSE,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS friend_messages_conn_idx ON public.friend_messages (connection_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS friend_messages_unread_idx ON public.friend_messages (receiver_id, is_read) WHERE is_read = FALSE;
+
+ALTER TABLE public.friend_messages ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Participants can view their friend messages" ON public.friend_messages;
+CREATE POLICY "Participants can view their friend messages" ON public.friend_messages
+  FOR SELECT USING (auth.uid() = sender_id OR auth.uid() = receiver_id);
+
+DROP POLICY IF EXISTS "Accepted friends can send messages" ON public.friend_messages;
+CREATE POLICY "Accepted friends can send messages" ON public.friend_messages
+  FOR INSERT WITH CHECK (
+    auth.uid() = sender_id
+    AND EXISTS (
+      SELECT 1 FROM public.friend_connections fc
+      WHERE fc.id = connection_id
+        AND fc.status = 'accepted'
+        AND (
+          (fc.requester_id = auth.uid() AND fc.addressee_id = receiver_id)
+          OR (fc.addressee_id = auth.uid() AND fc.requester_id = receiver_id)
+        )
+    )
+  );
+
+DROP POLICY IF EXISTS "Receivers can mark messages read" ON public.friend_messages;
+CREATE POLICY "Receivers can mark messages read" ON public.friend_messages
+  FOR UPDATE USING (auth.uid() = receiver_id);
+
+DROP POLICY IF EXISTS "Senders can delete own messages" ON public.friend_messages;
+CREATE POLICY "Senders can delete own messages" ON public.friend_messages
+  FOR DELETE USING (auth.uid() = sender_id);
+
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.friend_messages;
+EXCEPTION WHEN OTHERS THEN
+  NULL;
+END $$;
 

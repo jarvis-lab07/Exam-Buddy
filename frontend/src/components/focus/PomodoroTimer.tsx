@@ -19,6 +19,8 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { PomodoroMode, PomodoroSettings, PomodoroSession } from "@/types";
+import { setLiveStudyStatus } from "@/lib/cohort-service";
+import { recordStudyLog } from "@/lib/db-service";
 
 /* ──────────────────────────────────────────────────────────
    STORAGE KEYS & DEFAULTS
@@ -200,6 +202,7 @@ export function PomodoroTimer({ size = "full" }: PomodoroTimerProps) {
       setTimeout(() => setCompletionPulse(null), 2200);
 
       if (justFinished === "focus") {
+        void recordStudyLog(prev.settings.focusMinutes, "pomodoro");
         const newCompleted = prev.completedRounds + 1;
         const newTodayMin = prev.todayTotalFocusMinutes + prev.settings.focusMinutes;
         const reachedLongBreakTarget =
@@ -226,6 +229,20 @@ export function PomodoroTimer({ size = "full" }: PomodoroTimerProps) {
       };
     });
   }, [chimeEnabled]);
+
+  /* Sync live studying status to Supabase for Class Cohort & Friends */
+  useEffect(() => {
+    const isFocusRunning = session.isRunning && session.mode === "focus";
+    let activeSubject = "Focused Study Session";
+    try {
+      const rawActive = localStorage.getItem("exam_buddy_active_session_v1");
+      if (rawActive) {
+        const parsed = JSON.parse(rawActive);
+        if (parsed?.subjectName) activeSubject = parsed.subjectName;
+      }
+    } catch {}
+    void setLiveStudyStatus(isFocusRunning, activeSubject);
+  }, [session.isRunning, session.mode]);
 
   const toggleTimer = () =>
     setSession((prev) => ({ ...prev, isRunning: !prev.isRunning }));

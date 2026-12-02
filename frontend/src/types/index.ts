@@ -205,6 +205,12 @@ export interface DocumentUploadItem {
   summary: string;
   keyTopics: string[];
   extractedQuestions?: { question: string; answer?: string; keywords?: string[] }[];
+  fileUrl?: string;
+  driveWebLink?: string;
+  rawText?: string;
+  isShared?: boolean;
+  sharedAt?: string;
+  downloadCount?: number;
 }
 
 export interface CalendarEvent {
