@@ -14,16 +14,32 @@ import {
 import { SYLLABUS_DEFAULT_SUBJECTS } from "./syllabus-defaults";
 import { DEFAULT_VIVA_DECKS, DEFAULT_VIVA_FLASHCARDS } from "./viva-faculty-data";
 
+export const GUEST_USER: UserProfile = {
+  name: "Guest Student",
+  username: "@guest",
+  college: "Sign in to sync profile",
+  branch: "General",
+  department: "General",
+  year: "Student",
+  semester: "Guest Mode",
+  activeCohort: "Local Workspace",
+  streakDays: 0,
+  longestStreakDays: 0,
+  cloudStorageUsedGB: 0,
+  cloudStorageTotalGB: 15,
+  aiTokensUsed: 0,
+  aiTokensTotal: 1000000,
+};
+
 export const MOCK_USER: UserProfile = {
-  name: "Durgesh Salunkhe",
-  username: "@durgeshsalunkhe01",
-  avatarUrl: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
-  college: "R. C. Patel Institute of Technology",
+  name: "Student User",
+  username: "@student",
+  college: "Campus Institute of Technology",
   branch: "Computer Engineering",
   department: "Department of Computer Engineering",
-  year: "3rd Year (T.Y. B. Tech)",
+  year: "3rd Year",
   semester: "Semester 6",
-  activeCohort: "RCPIT • TY Computer Engineering 2026",
+  activeCohort: "Campus • Computer Engineering",
   streakDays: 7,
   longestStreakDays: 14,
   cloudStorageUsedGB: 3.4,

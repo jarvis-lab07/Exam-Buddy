@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   User,
   GraduationCap,
@@ -33,6 +33,10 @@ interface ProfileEditModalProps {
 export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditModalProps) {
   const [formData, setFormData] = useState<UserProfile>(user);
   const { signOut, user: authUser } = useAuth();
+
+  useEffect(() => {
+    setFormData(user);
+  }, [user, isOpen]);
 
   if (!isOpen) return null;
 
@@ -76,7 +80,7 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
                 </span>
               </h3>
               <p className="text-xs text-[var(--text-muted)] mt-0.5 font-mono">
-                {formData.email || "student@college.edu"}
+                {formData.email || "No email set"}
               </p>
             </div>
           </div>
@@ -290,7 +294,7 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
                   <div>
                     <div className="font-semibold text-[var(--text-primary)]">Google Authentication</div>
                     <div className="text-[10px] text-[var(--text-muted)] truncate max-w-[200px]">
-                      {authUser?.email || formData.email || "student@gmail.com"}
+                      {authUser?.email || formData.email || "Not connected"}
                     </div>
                   </div>
                 </div>

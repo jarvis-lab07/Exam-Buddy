@@ -25,11 +25,14 @@ import {
   Play,
   Trophy,
   Cloud,
+  LogIn,
+  User,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { MOCK_USER } from "@/lib/mock-data";
+import { GUEST_USER } from "@/lib/mock-data";
 import { UserProfile } from "@/types";
 import { ProfileEditModal } from "@/components/profile/ProfileEditModal";
+import { AuthModal } from "@/components/auth/AuthModal";
 import { useAuth } from "@/contexts/AuthContext";
 import { PomodoroTimer } from "@/components/focus/PomodoroTimer";
 import { AmbientPlayer } from "@/components/focus/AmbientPlayer";
@@ -124,9 +127,11 @@ export function Sidebar({
   const isHidden = state === "hidden";
 
   const { user } = useAuth();
-  const [userProfile, setUserProfile] = useState<UserProfile>(MOCK_USER);
+  const [userProfile, setUserProfile] = useState<UserProfile>(GUEST_USER);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isFocusOpen, setIsFocusOpen] = useState(false);
+  const isSignedIn = Boolean(user || userProfile.email);
 
   // Real data state
   const [realStorage, setRealStorage] = useState<{
@@ -159,10 +164,10 @@ export function Sidebar({
     // 1. User Profile Sync
     if (user) {
       const fullName = user.user_metadata?.full_name || user.user_metadata?.name || user.email?.split('@')[0] || 'Student User';
-      const emailStr = user.email || 'student@campus.edu';
-      const handleStr = `@${emailStr.split('@')[0]}`;
+      const emailStr = user.email || '';
+      const handleStr = emailStr ? `@${emailStr.split('@')[0]}` : '@student';
       const avatarUrl = user.user_metadata?.avatar_url || user.user_metadata?.picture;
-      const colStr = user.user_metadata?.college || 'R. C. Patel Institute of Technology, Shirpur (RCPIT)';
+      const colStr = user.user_metadata?.college || 'Campus Institute of Technology';
       const deptStr = user.user_metadata?.department || 'Computer Engineering';
       const semStr = user.user_metadata?.semester || 'Semester 6';
 
@@ -179,24 +184,32 @@ export function Sidebar({
         activeCohort: `${colStr.split(' ')[0]} • ${deptStr.split(' ')[0]}`,
       });
     } else {
+      let restored = false;
       try {
         const stored = localStorage.getItem("exambuddy_cohort_user") || localStorage.getItem("exam_buddy_user_profile");
         if (stored) {
           const parsed = JSON.parse(stored);
           if (parsed?.email) {
+            restored = true;
             setUserProfile({
-              ...MOCK_USER,
+              ...GUEST_USER,
               name: parsed.name || parsed.full_name || 'Student',
               email: parsed.email,
               username: `@${parsed.email.split('@')[0]}`,
               avatarUrl: parsed.avatarUrl || parsed.avatar,
-              college: parsed.college || MOCK_USER.college,
-              branch: parsed.department || parsed.branch || MOCK_USER.branch,
+              college: parsed.college || GUEST_USER.college,
+              branch: parsed.department || parsed.branch || GUEST_USER.branch,
+              department: parsed.department || parsed.branch || GUEST_USER.department,
+              semester: parsed.semester || GUEST_USER.semester,
+              year: parsed.year || parsed.currentYear || GUEST_USER.year,
             });
           }
         }
       } catch (e) {
         console.error(e);
+      }
+      if (!restored) {
+        setUserProfile(GUEST_USER);
       }
     }
 
@@ -440,33 +453,45 @@ export function Sidebar({
 
         <div className={cn("mt-auto border-t border-[var(--border-card)] p-3 space-y-3", isIcon && "lg:px-2")}>
           <div
-            onClick={() => setIsProfileModalOpen(true)}
+            onClick={() => (isSignedIn ? setIsProfileModalOpen(true) : setIsAuthModalOpen(true))}
             className={cn(
               "flex items-center gap-2.5 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-card)] hover:border-violet-500/40 p-2.5 cursor-pointer transition-all group",
               isIcon && "lg:justify-center lg:p-2"
             )}
-            title="Click to edit student profile"
+            title={isSignedIn ? "Click to edit student profile" : "Sign in to sync your student profile"}
           >
-            {userProfile.avatarUrl ? (
-              <img
-                src={userProfile.avatarUrl}
-                alt={userProfile.name}
-                className="w-8 h-8 rounded-full object-cover shrink-0 shadow-sm border border-violet-500/30"
-              />
+            {isSignedIn ? (
+              userProfile.avatarUrl ? (
+                <img
+                  src={userProfile.avatarUrl}
+                  alt={userProfile.name}
+                  className="w-8 h-8 rounded-full object-cover shrink-0 shadow-sm border border-violet-500/30"
+                />
+              ) : (
+                <div className="w-8 h-8 rounded-full bg-gradient-to-br from-violet-600 to-indigo-600 flex items-center justify-center text-xs font-bold text-white shrink-0 shadow-sm">
+                  {userProfile.name.charAt(0).toUpperCase()}
+                </div>
+              )
             ) : (
-              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-violet-600 to-indigo-600 flex items-center justify-center text-xs font-bold text-white shrink-0 shadow-sm">
-                {userProfile.name.charAt(0).toUpperCase()}
+              <div className="w-8 h-8 rounded-full bg-[var(--input-bg)] border border-[var(--border-card)] flex items-center justify-center text-[var(--text-muted)] group-hover:text-violet-400 shrink-0 transition-colors">
+                <User className="w-4 h-4" />
               </div>
             )}
             <div className={cn("min-w-0 flex-1", isIcon && "lg:hidden")}>
               <div className="flex items-center justify-between">
                 <p className="text-xs font-semibold text-[var(--text-primary)] truncate group-hover:text-violet-500 dark:group-hover:text-violet-300 transition-colors">
-                  {userProfile.username}
+                  {isSignedIn ? userProfile.username : "Guest Mode"}
                 </p>
-                <Edit2 className="w-3 h-3 text-[var(--text-muted)] group-hover:text-violet-400 transition-colors" />
+                {isSignedIn ? (
+                  <Edit2 className="w-3 h-3 text-[var(--text-muted)] group-hover:text-violet-400 transition-colors" />
+                ) : (
+                  <LogIn className="w-3 h-3 text-[var(--text-muted)] group-hover:text-violet-400 transition-colors" />
+                )}
               </div>
               <p className="text-[10px] text-[var(--text-secondary)] truncate">
-                {userProfile.college.split(" ")[0]} • {userProfile.branch.split(" ")[0]} • {userProfile.semester}
+                {isSignedIn
+                  ? `${userProfile.college.split(" ")[0]} • ${userProfile.branch.split(" ")[0]} • ${userProfile.semester}`
+                  : "Sign in to save & sync"}
               </p>
             </div>
           </div>
@@ -537,12 +562,20 @@ export function Sidebar({
         </div>
       </aside>
 
-      {/* Student Profile Modal */}
-      <ProfileEditModal
-        isOpen={isProfileModalOpen}
-        onClose={() => setIsProfileModalOpen(false)}
-        user={userProfile}
-        onSave={setUserProfile}
+      {/* Student Profile Modal (signed-in users) */}
+      {isSignedIn && (
+        <ProfileEditModal
+          isOpen={isProfileModalOpen}
+          onClose={() => setIsProfileModalOpen(false)}
+          user={userProfile}
+          onSave={setUserProfile}
+        />
+      )}
+
+      {/* Auth Modal (guests) */}
+      <AuthModal
+        isOpen={isAuthModalOpen}
+        onClose={() => setIsAuthModalOpen(false)}
       />
     </>
   );
