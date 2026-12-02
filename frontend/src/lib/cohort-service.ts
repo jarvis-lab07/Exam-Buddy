@@ -47,34 +47,25 @@ const isSupabaseConfigured = () => {
  * Fetches real or mock campus cohort leaderboard for the student's department
  */
 export async function fetchDepartmentLeaderboard(
-  college: string = 'VJTI Mumbai',
-  branch: string = 'Computer Engineering'
+  college: string = '',
+  branch: string = ''
 ): Promise<CohortStudentLeaderboard[]> {
-  if (!isSupabaseConfigured()) {
-    return [
-      { rank: 1, handle: '@student_top', name: 'Student Leader', streakDays: 14, quizAccuracy: 94, weeklyFocusMinutes: 420 },
-      { rank: 2, handle: '@priya_m', name: 'Priya Mehta', streakDays: 12, quizAccuracy: 91, weeklyFocusMinutes: 380 },
-      { rank: 3, handle: '@rohit_k', name: 'Rohit Kulkarni', streakDays: 9, quizAccuracy: 88, weeklyFocusMinutes: 310 },
-      { rank: 4, handle: '@ananya_s', name: 'Ananya Sharma', streakDays: 7, quizAccuracy: 85, weeklyFocusMinutes: 290 },
-      { rank: 5, handle: '@tanya_v', name: 'Tanya Verma', streakDays: 6, quizAccuracy: 82, weeklyFocusMinutes: 260 },
-    ];
+  if (!isSupabaseConfigured() || !college || !branch) {
+    return [];
   }
 
   try {
     const supabase = createClient();
     const { data, error } = await supabase
       .from('profiles')
-      .select('handle, full_name, avatar_url, study_streak, total_study_minutes')
+      .select('handle, full_name, avatar_url, study_streak, total_study_minutes, quiz_accuracy')
       .eq('college_name', college)
       .eq('branch', branch)
       .order('study_streak', { ascending: false })
       .limit(10);
 
     if (error || !data || data.length === 0) {
-      return [
-        { rank: 1, handle: '@student_top', name: 'Student Leader', streakDays: 14, quizAccuracy: 94, weeklyFocusMinutes: 420 },
-        { rank: 2, handle: '@priya_m', name: 'Priya Mehta', streakDays: 12, quizAccuracy: 91, weeklyFocusMinutes: 380 },
-      ];
+      return [];
     }
 
     return data.map((profile, idx) => ({
@@ -82,9 +73,9 @@ export async function fetchDepartmentLeaderboard(
       handle: profile.handle || `@student_${idx + 1}`,
       name: profile.full_name || 'Student',
       avatarUrl: profile.avatar_url,
-      streakDays: profile.study_streak || 1,
-      quizAccuracy: 85 + (10 - idx),
-      weeklyFocusMinutes: profile.total_study_minutes || 120,
+      streakDays: profile.study_streak || 0,
+      quizAccuracy: profile.quiz_accuracy || 0,
+      weeklyFocusMinutes: profile.total_study_minutes || 0,
     }));
   } catch (err) {
     console.error('[Cohort Service] Leaderboard error:', err);
@@ -96,32 +87,7 @@ export async function fetchDepartmentLeaderboard(
  * Fetches shared crowdsourced notes pool for the student's cohort
  */
 export async function fetchCohortKnowledgePool(): Promise<SharedCohortResource[]> {
-  return [
-    {
-      id: 'cohort-res-1',
-      title: 'AVL Trees & Red-Black Rotations Proof Sheet',
-      uploadedBy: '@student_notes',
-      collegeName: 'VJTI Mumbai',
-      branch: 'Computer Engineering',
-      year: '2nd Year',
-      subjectCode: 'CS301',
-      downloadCount: 42,
-      vectorCount: 128,
-      uploadTime: '2 hours ago',
-    },
-    {
-      id: 'cohort-res-2',
-      title: '5-Year Midterm Question Bank & Solution Keys',
-      uploadedBy: '@priya_m',
-      collegeName: 'VJTI Mumbai',
-      branch: 'Computer Engineering',
-      year: '2nd Year',
-      subjectCode: 'CS302',
-      downloadCount: 68,
-      vectorCount: 210,
-      uploadTime: 'Yesterday',
-    },
-  ];
+  return [];
 }
 
 /**

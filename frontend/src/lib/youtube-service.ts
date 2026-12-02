@@ -1,3 +1,5 @@
+import { getScopedKey } from "@/lib/user-storage";
+
 export interface TimestampBookmark {
   id: string;
   timestampSec: number;
@@ -87,24 +89,10 @@ const STORAGE_KEY_WORKSPACES = "exam_buddy_lecture_workspaces";
 export function getStoredWorkspaces(): LectureWorkspaceData[] {
   if (typeof window === "undefined") return [];
   try {
-    const stored = localStorage.getItem(STORAGE_KEY_WORKSPACES);
+    const stored = localStorage.getItem(getScopedKey(STORAGE_KEY_WORKSPACES));
     if (stored) {
-      let list: LectureWorkspaceData[] = JSON.parse(stored);
-      let migrated = false;
-      list = list.map((w) => {
-        if (
-          (w.videoId === "Y6FqkbuJGsY" || w.videoId === "DefiniteIntegration2025") &&
-          (w.title.includes("Definite Integration") || w.subjectName?.includes("Math"))
-        ) {
-          migrated = true;
-          return { ...MOCK_LECTURE_DEMO };
-        }
-        return w;
-      });
-      if (migrated) {
-        localStorage.setItem(STORAGE_KEY_WORKSPACES, JSON.stringify(list));
-      }
-      return list;
+      const list: LectureWorkspaceData[] = JSON.parse(stored);
+      return Array.isArray(list) ? list : [];
     }
   } catch (e) {
     console.error("Failed to load lecture workspaces:", e);
@@ -123,7 +111,7 @@ export function saveWorkspace(data: LectureWorkspaceData): void {
     } else {
       updated.unshift({ ...data, updatedAt: new Date().toISOString() });
     }
-    localStorage.setItem(STORAGE_KEY_WORKSPACES, JSON.stringify(updated));
+    localStorage.setItem(getScopedKey(STORAGE_KEY_WORKSPACES), JSON.stringify(updated));
   } catch (e) {
     console.error("Failed to save lecture workspace:", e);
   }

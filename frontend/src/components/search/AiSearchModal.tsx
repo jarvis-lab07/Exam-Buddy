@@ -24,7 +24,8 @@ import {
   AI_PROVIDERS,
   type AISearchResult,
 } from "@/lib/ai-service";
-import { MOCK_SUBJECTS } from "@/lib/mock-data";
+import { getUserSubjects } from "@/lib/subject-service";
+import type { Subject } from "@/types";
 
 interface AiSearchModalProps {
   isOpen: boolean;
@@ -56,11 +57,13 @@ export function AiSearchModal({
   const [copied, setCopied] = useState(false);
   const [activeProvider, setActiveProvider] = useState(getActiveProvider());
   const [hasApiKey, setHasApiKey] = useState(false);
+  const [subjects, setSubjects] = useState<Subject[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Sync state when modal opens
   useEffect(() => {
     if (isOpen) {
+      setSubjects(getUserSubjects());
       const provider = getActiveProvider();
       setActiveProvider(provider);
       const key = getStoredApiKey(provider);
@@ -80,15 +83,15 @@ export function AiSearchModal({
     setResult(null);
 
     // Find scope title & syllabus context if selected
-    let scopeTitle = "All Semester 3 Subjects";
+    let scopeTitle = "All Subjects";
     let syllabusContext = "";
 
     if (selectedScope !== "all") {
-      const subj = MOCK_SUBJECTS.find((s) => s.id === selectedScope);
+      const subj = subjects.find((s) => s.id === selectedScope);
       if (subj) {
-        scopeTitle = `${subj.code}: ${subj.name}`;
-        syllabusContext = subj.units
-          .map((u) => `Unit ${u.unitNumber}: ${u.title} (${u.topics.join(", ")})`)
+        scopeTitle = `${subj.code}: ${subj.name || subj.title}`;
+        syllabusContext = (subj.units || [])
+          .map((u) => `Unit ${u.unitNumber}: ${u.title} (${(u.topics || []).join(", ")})`)
           .join("\n");
       }
     }
@@ -196,7 +199,7 @@ export function AiSearchModal({
               >
                 All Subjects
               </button>
-              {MOCK_SUBJECTS.slice(0, 4).map((subj) => (
+              {subjects.slice(0, 4).map((subj) => (
                 <button
                   key={subj.id}
                   type="button"

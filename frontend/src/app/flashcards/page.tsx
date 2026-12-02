@@ -27,9 +27,11 @@ import { Flashcard3D } from "@/components/flashcards/Flashcard3D";
 import { AiFlashcardModal } from "@/components/flashcards/AiFlashcardModal";
 import { PeerQuizBattleModal } from "@/components/flashcards/PeerQuizBattleModal";
 import { MockInterviewSetupModal } from "@/components/subjects/MockInterviewSetupModal";
-import { MOCK_FLASHCARDS, MOCK_FLASHCARD_DECKS } from "@/lib/mock-data";
 import { Flashcard, Subject } from "@/types";
-import { getUserSubjects, isCustomSyllabusOnly } from "@/lib/subject-service";
+import { getUserSubjects, syncSubjectsWithCloud } from "@/lib/subject-service";
+import { useAuth } from "@/contexts/AuthContext";
+import { readScopedJson, writeScopedJson } from "@/lib/user-storage";
+import { fetchFlashcardsFromCloud, upsertFlashcardsToCloud } from "@/lib/db-service";
 import {
   computeMasterySummary,
   SubjectMasteryStat,
@@ -43,8 +45,9 @@ function FlashcardsContent() {
   const searchParams = useSearchParams();
   const initialSubjectParam = searchParams.get("filterSubject") || "";
   const initialDeckParam = searchParams.get("filterDeck") || "";
+  const { user } = useAuth();
 
-  const [allCards, setAllCards] = useState<Flashcard[]>(MOCK_FLASHCARDS);
+  const [allCards, setAllCards] = useState<Flashcard[]>([]);
   const [userSubjects, setUserSubjects] = useState<Subject[]>([]);
   const [appMode, setAppMode] = useState<"mock-interview" | "standard">(
     initialDeckParam ? "standard" : "mock-interview"
@@ -64,44 +67,47 @@ function FlashcardsContent() {
   const [sessionMasteredCount, setSessionMasteredCount] = useState(0);
   const [isSessionComplete, setIsSessionComplete] = useState(false);
 
-  // Load dynamic subjects
+  // Load dynamic subjects & sync from cloud
   useEffect(() => {
     const loadSubjects = () => {
-      const list = getUserSubjects();
-      setUserSubjects(list);
+      setUserSubjects(getUserSubjects());
     };
     loadSubjects();
+    void syncSubjectsWithCloud().then((synced) => {
+      setUserSubjects(synced);
+    });
 
     window.addEventListener("exam_buddy_subjects_updated", loadSubjects);
     return () => window.removeEventListener("exam_buddy_subjects_updated", loadSubjects);
-  }, []);
+  }, [user]);
 
-  // Load flashcards from localStorage with auto-purge of corrupted cards
+  // Load flashcards from user-scoped storage + Supabase cloud
   const loadCards = useCallback(() => {
     try {
-      // Automatically purge any raw PDF binary or corrupted cards and format existing answers
       const cleaned = purgeCorruptedFlashcards();
       if (cleaned.length > 0) {
         setAllCards(cleaned);
       } else {
-        const stored = localStorage.getItem("exam_buddy_flashcards");
-        if (stored) {
-          const parsed: Flashcard[] = JSON.parse(stored);
-          setAllCards(parsed.filter((c) => !isCorruptedQuestion(c.question) && !isCorruptedQuestion(c.answer)));
-        } else if (isCustomSyllabusOnly()) {
-          setAllCards([]);
-        }
+        const stored = readScopedJson<Flashcard[]>("exam_buddy_flashcards", []);
+        setAllCards(stored.filter((c) => !isCorruptedQuestion(c.question) && !isCorruptedQuestion(c.answer)));
       }
     } catch (e) {
       console.error(e);
+      setAllCards([]);
     }
   }, []);
 
   useEffect(() => {
     loadCards();
+    void fetchFlashcardsFromCloud().then((cloud) => {
+      if (cloud !== null) {
+        writeScopedJson("exam_buddy_flashcards", cloud);
+        setAllCards(cloud);
+      }
+    });
     window.addEventListener("exam_buddy_flashcards_updated", loadCards);
     return () => window.removeEventListener("exam_buddy_flashcards_updated", loadCards);
-  }, [loadCards]);
+  }, [loadCards, user]);
 
   // Compute Mock Interview Mastery Summary
   const masterySummary = useMemo(() => {
@@ -128,8 +134,7 @@ function FlashcardsContent() {
       return allCards.filter((card) => {
         if (selectedDeckId === "all") return true;
         if (selectedDeckId === "deck-mistakes") return card.deckType === "mistake-notebook";
-        const deck = MOCK_FLASHCARD_DECKS.find((d) => d.id === selectedDeckId);
-        return deck ? card.subjectId === deck.subjectId : true;
+        return card.subjectId === selectedDeckId;
       });
     }
   }, [allCards, appMode, selectedSubjectFilter, showUnmasteredOnly, selectedDeckId]);
@@ -182,11 +187,8 @@ function FlashcardsContent() {
         }
         return c;
       });
-      try {
-        localStorage.setItem("exam_buddy_flashcards", JSON.stringify(updated));
-      } catch (e) {
-        console.error(e);
-      }
+      writeScopedJson("exam_buddy_flashcards", updated);
+      window.dispatchEvent(new Event("exam_buddy_flashcards_updated"));
       return updated;
     });
 
@@ -196,13 +198,11 @@ function FlashcardsContent() {
   const handleAddGeneratedCards = (newCards: Flashcard[]) => {
     setAllCards((prev) => {
       const updated = [...newCards, ...prev];
-      try {
-        localStorage.setItem("exam_buddy_flashcards", JSON.stringify(updated));
-      } catch (e) {
-        console.error(e);
-      }
+      writeScopedJson("exam_buddy_flashcards", updated);
+      window.dispatchEvent(new Event("exam_buddy_flashcards_updated"));
       return updated;
     });
+    void upsertFlashcardsToCloud(newCards);
     setCurrentIndex(0);
     setIsSessionComplete(false);
   };
@@ -525,26 +525,26 @@ function FlashcardsContent() {
             All Cards ({allCards.length})
           </button>
 
-          {MOCK_FLASHCARD_DECKS.map((deck) => (
+          {userSubjects.map((subj) => (
             <button
-              key={deck.id}
+              key={subj.id}
               type="button"
               onClick={() => {
-                setSelectedDeckId(deck.id);
+                setSelectedDeckId(subj.id);
                 setCurrentIndex(0);
                 setIsSessionComplete(false);
               }}
               className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition-all ${
-                selectedDeckId === deck.id
+                selectedDeckId === subj.id
                   ? "bg-violet-600 text-white border border-violet-500/40"
                   : "bg-white/[0.03] text-slate-400 hover:text-white border border-white/[0.05]"
               }`}
             >
               <span
                 className="w-2 h-2 rounded-full inline-block"
-                style={{ backgroundColor: deck.color }}
+                style={{ backgroundColor: subj.color }}
               />
-              <span>{deck.title}</span>
+              <span>{subj.name || subj.title}</span>
             </button>
           ))}
         </div>

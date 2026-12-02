@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Flame, Trophy, Target, TrendingUp } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { MOCK_STUDY_STATS, MOCK_USER } from "@/lib/mock-data";
+import { getScopedKey } from "@/lib/user-storage";
 
 interface DailyGoalRingProps {
   size?: "sm" | "lg";
@@ -22,10 +22,10 @@ export function DailyGoalRing({
 }: DailyGoalRingProps) {
   const [minutesLogged, setMinutesLogged] = useState<number>(() => {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = localStorage.getItem(getScopedKey(STORAGE_KEY));
       if (raw) return Number(raw) ?? 0;
     } catch {}
-    return minutesLoggedOverride ?? 165;
+    return minutesLoggedOverride ?? 0;
   });
 
   const minutesTarget = minutesTargetOverride ?? 210;
@@ -114,7 +114,7 @@ export function DailyGoalRing({
           <div className="min-w-0">
             <div className="text-[10px] text-[var(--text-muted)] leading-none font-medium">Streak</div>
             <div className="text-xs font-bold text-[var(--text-primary)] mt-1 font-mono leading-none flex items-baseline gap-0.5">
-              {MOCK_USER.streakDays}
+              0
               <span className="text-[10px] font-medium text-[var(--text-muted)]">days</span>
             </div>
           </div>
@@ -122,10 +122,9 @@ export function DailyGoalRing({
         <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
           <Trophy className="w-4 h-4 text-emerald-500 dark:text-emerald-400 shrink-0" />
           <div className="min-w-0">
-            <div className="text-[10px] text-[var(--text-muted)] leading-none font-medium">Cohort</div>
+            <div className="text-[10px] text-[var(--text-muted)] leading-none font-medium">Focus</div>
             <div className="text-xs font-bold text-[var(--text-primary)] mt-1 font-mono leading-none flex items-baseline gap-0.5">
-              Top 5
-              <span className="text-[10px] font-medium text-[var(--text-muted)]">%</span>
+              Fresh
             </div>
           </div>
         </div>

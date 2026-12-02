@@ -35,7 +35,8 @@ import {
   getSelectedModel,
   type AIProvider,
 } from "@/lib/ai-service";
-import { MOCK_SUBJECTS } from "@/lib/mock-data";
+import { getUserSubjects, syncSubjectsWithCloud } from "@/lib/subject-service";
+import type { Subject } from "@/types";
 import { ApiKeyModal } from "@/components/ai/ApiKeyModal";
 import { retrieveRagContext, buildRagSystemPrompt, type ChatScope, type ExplanationLevel } from "@/lib/rag-service";
 
@@ -377,6 +378,7 @@ function ChatContent() {
   const [activeScope, setActiveScope] = useState<ChatScope>("scope1_unit");
   const [explanationLevel, setExplanationLevel] = useState<ExplanationLevel>("medium");
   const [selectedSubject, setSelectedSubject] = useState<string>(subjectParam || "all");
+  const [subjects, setSubjects] = useState<Subject[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
 
   const [input, setInput] = useState("");
@@ -404,6 +406,11 @@ function ChatContent() {
 
   useEffect(() => {
     refreshKeyStatus();
+    setSubjects(getUserSubjects());
+    void syncSubjectsWithCloud().then((synced) => setSubjects(synced));
+    const onUpdate = () => setSubjects(getUserSubjects());
+    window.addEventListener("exam_buddy_subjects_updated", onUpdate);
+    return () => window.removeEventListener("exam_buddy_subjects_updated", onUpdate);
   }, [refreshKeyStatus]);
 
   useEffect(() => {
@@ -471,7 +478,7 @@ function ChatContent() {
         docNameFromPrompt ? undefined : selectedSubject !== "all" ? selectedSubject : undefined
       );
 
-      const activeSubjectObj = MOCK_SUBJECTS.find((s) => s.id === selectedSubject);
+      const activeSubjectObj = subjects.find((s) => s.id === selectedSubject);
       const effectiveSubjectName = docNameFromPrompt
         ? `Uploaded Document (${docNameFromPrompt})`
         : activeSubjectObj?.name;
@@ -758,9 +765,9 @@ function ChatContent() {
             className="h-8 px-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-card)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-violet-500/50 cursor-pointer hidden md:block"
           >
             <option value="all">All Subjects</option>
-            {MOCK_SUBJECTS.map((s) => (
+            {subjects.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.code}: {s.name}
+                {s.code}: {s.name || s.title}
               </option>
             ))}
           </select>

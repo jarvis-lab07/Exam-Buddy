@@ -18,71 +18,86 @@ import {
 import { WeeklyCalendarView } from "@/components/planner/WeeklyCalendarView";
 import { HourlyTimeline } from "@/components/planner/HourlyTimeline";
 import { AddTaskModal } from "@/components/planner/AddTaskModal";
-import {
-  MOCK_TODAY_TASKS,
-  MOCK_CALENDAR_EVENTS,
-  MOCK_USER,
-  MOCK_SUBJECTS,
-} from "@/lib/mock-data";
-import { StudyTask, CalendarEvent } from "@/types";
+import { StudyTask, CalendarEvent, Subject } from "@/types";
+import { useAuth } from "@/contexts/AuthContext";
+import { getUserSubjects, syncSubjectsWithCloud } from "@/lib/subject-service";
+import { readScopedJson, writeScopedJson, getScopedKey } from "@/lib/user-storage";
+import { fetchTasksFromCloud, upsertTaskToCloud } from "@/lib/db-service";
 
 export default function PlannerPage() {
-  const [tasks, setTasks] = useState<StudyTask[]>(MOCK_TODAY_TASKS);
-  const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>(MOCK_CALENDAR_EVENTS);
+  const { user } = useAuth();
+  const [tasks, setTasks] = useState<StudyTask[]>([]);
+  const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
   const [viewMode, setViewMode] = useState<"hourly" | "queue" | "weekly">("hourly");
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [dailyMinutesLogged, setDailyMinutesLogged] = useState(165); // 2h 45m
+  const [dailyMinutesLogged, setDailyMinutesLogged] = useState(0);
   const dailyTargetMinutes = 210; // 3.5 hours
 
-  // Load from localStorage if available
+  // Load user-scoped tasks & subjects and sync from cloud
   useEffect(() => {
-    try {
-      let baseTasks: StudyTask[] = MOCK_TODAY_TASKS;
-      const storedTasks = localStorage.getItem("exam_buddy_tasks");
-      if (storedTasks) {
-        baseTasks = JSON.parse(storedTasks);
-      }
+    const loadLocal = () => {
+      let baseTasks = readScopedJson<StudyTask[]>("exam_buddy_tasks", []);
+      if (!Array.isArray(baseTasks)) baseTasks = [];
 
-      // Check for Synced Cohort Exams
-      const storedCohortExams = localStorage.getItem("exambuddy_planner_tasks");
-      if (storedCohortExams) {
-        const cohortExams = JSON.parse(storedCohortExams);
-        const mappedCohortTasks: StudyTask[] = cohortExams.map((item: any) => ({
-          id: item.id || `cohort-${Date.now()}`,
-          subjectId: item.subjectCode || "COHORT",
-          title: item.title || `📖 EXAM: ${item.subjectCode}`,
-          estimatedMinutes: 120,
-          completed: false,
-          priority: "high" as const,
-          type: "exam" as const,
-          scheduledTime: item.date ? new Date(item.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "Morning",
-        }));
-
-        // Avoid duplicates by ID
-        const existingIds = new Set(baseTasks.map((t) => t.id));
-        const newUnique = mappedCohortTasks.filter((t) => !existingIds.has(t.id));
-        baseTasks = [...newUnique, ...baseTasks];
-      }
+      try {
+        const storedCohortExams = localStorage.getItem(getScopedKey("exambuddy_planner_tasks"));
+        if (storedCohortExams) {
+          const cohortExams = JSON.parse(storedCohortExams);
+          const mappedCohortTasks: StudyTask[] = cohortExams.map((item: any) => ({
+            id: item.id || `cohort-${Date.now()}`,
+            subjectId: item.subjectCode || "COHORT",
+            subjectName: item.subjectCode || "Exam",
+            subjectColor: "#6366F1",
+            topicTitle: item.title || `Exam: ${item.subjectCode}`,
+            dueText: item.date ? new Date(item.date).toLocaleDateString() : "Scheduled",
+            isHighPriority: true,
+            completed: false,
+            type: "exam" as const,
+          }));
+          const existingIds = new Set(baseTasks.map((t) => t.id));
+          const newUnique = mappedCohortTasks.filter((t) => !existingIds.has(t.id));
+          baseTasks = [...newUnique, ...baseTasks];
+        }
+      } catch {}
 
       setTasks(baseTasks);
+      setSubjects(getUserSubjects());
+      const mins = readScopedJson<number>("exam_buddy_daily_minutes", 0);
+      setDailyMinutesLogged(typeof mins === "number" && !Number.isNaN(mins) ? mins : 0);
+    };
 
-      const storedMinutes = localStorage.getItem("exam_buddy_daily_minutes");
-      if (storedMinutes) setDailyMinutesLogged(Number(storedMinutes));
-    } catch (e) {
-      console.error(e);
-    }
-  }, []);
+    loadLocal();
+
+    void fetchTasksFromCloud().then((cloudTasks) => {
+      if (cloudTasks !== null) {
+        setTasks(cloudTasks);
+        writeScopedJson("exam_buddy_tasks", cloudTasks);
+        window.dispatchEvent(new Event("exam_buddy_tasks_updated"));
+      }
+    });
+
+    void syncSubjectsWithCloud().then((syncedSubjects) => {
+      setSubjects(syncedSubjects);
+    });
+
+    window.addEventListener("exam_buddy_tasks_updated", loadLocal);
+    window.addEventListener("exam_buddy_subjects_updated", loadLocal);
+    return () => {
+      window.removeEventListener("exam_buddy_tasks_updated", loadLocal);
+      window.removeEventListener("exam_buddy_subjects_updated", loadLocal);
+    };
+  }, [user]);
 
   const handleToggleTask = (id: string) => {
     setTasks((prev) => {
       const updated = prev.map((t) =>
         t.id === id ? { ...t, completed: !t.completed } : t
       );
-      try {
-        localStorage.setItem("exam_buddy_tasks", JSON.stringify(updated));
-      } catch (e) {
-        console.error(e);
-      }
+      writeScopedJson("exam_buddy_tasks", updated);
+      window.dispatchEvent(new Event("exam_buddy_tasks_updated"));
+      const toggled = updated.find((t) => t.id === id);
+      if (toggled) void upsertTaskToCloud(toggled);
       return updated;
     });
   };
@@ -90,23 +105,17 @@ export default function PlannerPage() {
   const handleAddTask = (newTask: StudyTask) => {
     setTasks((prev) => {
       const updated = [newTask, ...prev];
-      try {
-        localStorage.setItem("exam_buddy_tasks", JSON.stringify(updated));
-      } catch (e) {
-        console.error(e);
-      }
+      writeScopedJson("exam_buddy_tasks", updated);
+      window.dispatchEvent(new Event("exam_buddy_tasks_updated"));
       return updated;
     });
+    void upsertTaskToCloud(newTask);
   };
 
   const handleLogTime = (minutesToAdd: number) => {
     setDailyMinutesLogged((prev) => {
       const updated = prev + minutesToAdd;
-      try {
-        localStorage.setItem("exam_buddy_daily_minutes", String(updated));
-      } catch (e) {
-        console.error(e);
-      }
+      writeScopedJson("exam_buddy_daily_minutes", updated);
       return updated;
     });
   };
@@ -167,19 +176,23 @@ export default function PlannerPage() {
               <span className="text-xs font-semibold text-rose-600 dark:text-rose-400">
                 Exam Countdown
               </span>
-              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-rose-500/20 text-rose-700 dark:text-rose-300">
-                Midterms in {countdownDays} Days
-              </span>
+              {subjects.length > 0 && (
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-rose-500/20 text-rose-700 dark:text-rose-300">
+                  {subjects.length} Active Subject{subjects.length === 1 ? "" : "s"}
+                </span>
+              )}
             </div>
             <p className="text-sm font-semibold text-[var(--text-primary)] mt-0.5">
-              Semester 3 Midterm Examinations begin on <span className="text-amber-600 dark:text-amber-300 font-bold">Oct 18, 2026</span>
+              {subjects.length > 0
+                ? "Upcoming exam dates from your subjects"
+                : "Add subjects with exam dates to track your countdown"}
             </p>
           </div>
         </div>
 
         {/* Exam subject badges */}
         <div className="flex items-center gap-1.5 flex-wrap">
-          {MOCK_SUBJECTS.slice(0, 3).map((s) => (
+          {subjects.slice(0, 3).map((s) => (
             <span
               key={s.id}
               className="text-[11px] font-semibold px-2.5 py-1 rounded-xl bg-[var(--input-bg)] border border-[var(--border-card)] text-[var(--text-secondary)] flex items-center gap-1"
@@ -188,7 +201,7 @@ export default function PlannerPage() {
                 className="w-2 h-2 rounded-full inline-block"
                 style={{ backgroundColor: s.color }}
               />
-              {s.code}: {s.examDate}
+              {s.code}: {s.examDate || "TBD"}
             </span>
           ))}
         </div>
@@ -249,13 +262,10 @@ export default function PlannerPage() {
           </div>
           <div>
             <div className="text-2xl font-black text-[var(--text-primary)] flex items-center gap-2">
-              {MOCK_USER.streakDays} Days
-              <span className="text-xs font-semibold text-amber-600 dark:text-amber-400 px-2 py-0.5 rounded-full bg-amber-500/15">
-                🔥 Active
-              </span>
+              0 Days
             </div>
             <p className="text-[11px] text-[var(--text-muted)] mt-1">
-              Personal record: {MOCK_USER.longestStreakDays} days • Keep momentum!
+              Log study time or complete tasks to build your streak.
             </p>
           </div>
         </div>
@@ -316,7 +326,16 @@ export default function PlannerPage() {
         <HourlyTimeline events={calendarEvents} />
       ) : viewMode === "queue" ? (
         <div className="space-y-3">
-          {tasks.map((task) => (
+          {tasks.length === 0 ? (
+            <div className="glass-card p-10 rounded-2xl border border-[var(--border-card)] text-center space-y-3">
+              <CheckCircle2 className="w-8 h-8 text-amber-400 mx-auto" />
+              <p className="text-sm font-bold text-[var(--text-primary)]">No tasks scheduled yet</p>
+              <p className="text-xs text-[var(--text-muted)]">
+                Click &ldquo;Schedule Session&rdquo; to create your first study task.
+              </p>
+            </div>
+          ) : (
+            tasks.map((task) => (
             <div
               key={task.id}
               onClick={() => handleToggleTask(task.id)}
@@ -381,7 +400,8 @@ export default function PlannerPage() {
                 <span>{task.dueText}</span>
               </div>
             </div>
-          ))}
+            ))
+          )}
         </div>
       ) : (
         <WeeklyCalendarView events={calendarEvents} />

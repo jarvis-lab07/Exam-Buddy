@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Sparkles,
   Bot,
@@ -10,8 +10,8 @@ import {
   BookOpen,
   Zap,
 } from "lucide-react";
-import { MOCK_SUBJECTS } from "@/lib/mock-data";
-import { Flashcard } from "@/types";
+import { getUserSubjects } from "@/lib/subject-service";
+import { Flashcard, Subject } from "@/types";
 import { executeAISearch } from "@/lib/ai-service";
 
 interface AiFlashcardModalProps {
@@ -21,14 +21,28 @@ interface AiFlashcardModalProps {
 }
 
 export function AiFlashcardModal({ isOpen, onClose, onCardsGenerated }: AiFlashcardModalProps) {
-  const [subjectId, setSubjectId] = useState<string>("dsa");
+  const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [subjectId, setSubjectId] = useState<string>("general");
   const [topic, setTopic] = useState("");
   const [cardCount, setCardCount] = useState<number>(3);
   const [isLoading, setIsLoading] = useState(false);
 
+  useEffect(() => {
+    if (isOpen) {
+      const list = getUserSubjects();
+      setSubjects(list);
+      setSubjectId(list.length > 0 ? list[0].id : "general");
+    }
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
-  const selectedSubject = MOCK_SUBJECTS.find((s) => s.id === subjectId) || MOCK_SUBJECTS[0];
+  const selectedSubject = subjects.find((s) => s.id === subjectId) || {
+    id: "general",
+    name: "General Study",
+    code: "STUDY",
+    color: "#8B5CF6",
+  };
 
   const handleGenerate = async () => {
     if (!topic.trim() || isLoading) return;
@@ -146,11 +160,15 @@ export function AiFlashcardModal({ isOpen, onClose, onCardsGenerated }: AiFlashc
               onChange={(e) => setSubjectId(e.target.value)}
               className="w-full h-10 px-3 rounded-xl bg-[#141624] border border-white/[0.08] text-xs text-white focus:outline-none focus:border-violet-500/50"
             >
-              {MOCK_SUBJECTS.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.code}: {s.name}
-                </option>
-              ))}
+              {subjects.length === 0 ? (
+                <option value="general">General Study</option>
+              ) : (
+                subjects.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.code}: {s.name || s.title}
+                  </option>
+                ))
+              )}
             </select>
           </div>
 

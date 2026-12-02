@@ -2,8 +2,15 @@
 
 import React, { useState, useMemo, useEffect } from "react";
 import { DegreeType, Subject } from "@/types";
-import { MOCK_SUBJECTS } from "@/lib/mock-data";
-import { getUserSubjects, saveUserSubjects } from "@/lib/subject-service";
+import {
+  getUserSubjects,
+  saveUserSubjects,
+  syncSubjectsWithCloud,
+  createUserSubjectWithSync,
+  updateUserSubjectWithSync,
+  deleteUserSubjectWithSync,
+} from "@/lib/subject-service";
+import { useAuth } from "@/contexts/AuthContext";
 import { DegreeFilter } from "@/components/subjects/DegreeFilter";
 import { SubjectCard } from "@/components/subjects/SubjectCard";
 import { AddSubjectModal } from "@/components/subjects/AddSubjectModal";
@@ -21,6 +28,7 @@ import {
 } from "lucide-react";
 
 export default function SubjectsPage() {
+  const { user } = useAuth();
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [selectedDegree, setSelectedDegree] = useState<DegreeType>("All");
   const [selectedTerm, setSelectedTerm] = useState<string>("All Terms");
@@ -33,9 +41,12 @@ export default function SubjectsPage() {
       setSubjects(getUserSubjects());
     };
     load();
+    void syncSubjectsWithCloud().then((synced) => {
+      setSubjects(synced);
+    });
     window.addEventListener("exam_buddy_subjects_updated", load);
     return () => window.removeEventListener("exam_buddy_subjects_updated", load);
-  }, []);
+  }, [user]);
 
   // Compute degree counts
   const degreeCounts = useMemo(() => {
@@ -81,19 +92,13 @@ export default function SubjectsPage() {
   }, [subjects, selectedDegree, selectedTerm, searchQuery]);
 
   const handleAddSubject = (newSubject: Subject) => {
-    setSubjects((prev) => {
-      const updated = [newSubject, ...prev];
-      saveUserSubjects(updated);
-      return updated;
-    });
+    setSubjects((prev) => [newSubject, ...prev]);
+    void createUserSubjectWithSync(newSubject);
   };
 
   const handleDeleteSubject = (id: string) => {
-    setSubjects((prev) => {
-      const updated = prev.filter((s) => s.id !== id);
-      saveUserSubjects(updated);
-      return updated;
-    });
+    setSubjects((prev) => prev.filter((s) => s.id !== id));
+    void deleteUserSubjectWithSync(id);
   };
 
   const handleDuplicateSubject = (src: Subject) => {
@@ -112,30 +117,28 @@ export default function SubjectsPage() {
         progressPercentage: 0,
       })),
     };
-    setSubjects((prev) => {
-      const updated = [copy, ...prev];
-      saveUserSubjects(updated);
-      return updated;
-    });
+    setSubjects((prev) => [copy, ...prev]);
+    void createUserSubjectWithSync(copy);
   };
 
   const handleMarkExamDone = (id: string) => {
     setSubjects((prev) =>
-      prev.map((s) =>
-        s.id === id
-          ? {
-              ...s,
-              completedUnits: s.units?.length || s.totalUnits || 0,
-              masteredTopics: s.totalTopics || 0,
-              units: (s.units || []).map((u) => ({
-                ...u,
-                status: "mastered" as const,
-                progressPercentage: 100,
-              })),
-              category: `${s.category || ""}`.trim() || "Completed Course",
-            }
-          : s
-      )
+      prev.map((s) => {
+        if (s.id !== id) return s;
+        const updated: Subject = {
+          ...s,
+          completedUnits: s.units?.length || s.totalUnits || 0,
+          masteredTopics: s.totalTopics || 0,
+          units: (s.units || []).map((u) => ({
+            ...u,
+            status: "mastered" as const,
+            progressPercentage: 100,
+          })),
+          category: `${s.category || ""}`.trim() || "Completed Course",
+        };
+        void updateUserSubjectWithSync(updated);
+        return updated;
+      })
     );
   };
 
@@ -144,12 +147,14 @@ export default function SubjectsPage() {
       prev.map((s) => {
         if (s.id !== subjectId) return s;
         const nextUnits = (s.units || []).filter((u) => u.id !== unitId);
-        return {
+        const updated: Subject = {
           ...s,
           units: nextUnits,
           totalUnits: nextUnits.length,
           totalTopics: nextUnits.length * 3,
         };
+        void updateUserSubjectWithSync(updated);
+        return updated;
       })
     );
   };
@@ -158,7 +163,7 @@ export default function SubjectsPage() {
     setSubjects((prev) =>
       prev.map((s) => {
         if (s.id !== subjectId) return s;
-        return {
+        const updated: Subject = {
           ...s,
           units: (s.units || []).map((u) => {
             if (u.id !== unitId) return u;
@@ -168,6 +173,8 @@ export default function SubjectsPage() {
             return { ...u, status: "mastered" as const, progressPercentage: 100 };
           }),
         };
+        void updateUserSubjectWithSync(updated);
+        return updated;
       })
     );
   };
@@ -294,9 +301,13 @@ export default function SubjectsPage() {
             <Search className="w-7 h-7" />
           </div>
           <div className="space-y-1">
-            <h3 className="text-base font-bold text-[var(--text-primary)]">No matching subjects found</h3>
+            <h3 className="text-base font-bold text-[var(--text-primary)]">
+              {subjects.length === 0 ? "No subjects created yet" : "No matching subjects found"}
+            </h3>
             <p className="text-xs text-[var(--text-muted)]">
-              No courses matched &ldquo;{searchQuery || selectedDegree}&rdquo;. Try clearing filters or add a new course syllabus.
+              {subjects.length === 0
+                ? "Create your own subjects to organize syllabus units, notes, and flashcards. Sign in with Gmail to sync across all your browsers."
+                : `No courses matched "${searchQuery || selectedDegree}". Try clearing filters or add a new course syllabus.`}
             </p>
           </div>
           <div className="pt-2 flex items-center justify-center gap-3">

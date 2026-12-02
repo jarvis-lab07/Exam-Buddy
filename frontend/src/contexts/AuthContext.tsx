@@ -4,6 +4,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/client';
 import { syncGoogleUserToDatabase } from '@/lib/db-service';
+import { setActiveUserScope } from '@/lib/user-storage';
 
 interface AuthContextType {
   user: User | null;
@@ -99,13 +100,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (stored) {
         try {
           const parsed = JSON.parse(stored);
-          const demoUser = createDemoUser(parsed);
-          setUser(demoUser);
-          checkDailyUnlockedState(demoUser);
-          return true;
+          if (parsed?.email) {
+            const demoUser = createDemoUser(parsed);
+            setActiveUserScope(parsed.id || parsed.email);
+            setUser(demoUser);
+            checkDailyUnlockedState(demoUser);
+            return true;
+          }
         } catch {}
       }
     }
+    setActiveUserScope(null);
+    setUser(null);
     return false;
   };
 
@@ -128,6 +134,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       localStorage.setItem('exambuddy_cohort_user', JSON.stringify(demoGoogleProfile));
     }
     const demoUser = createDemoUser(demoGoogleProfile);
+    setActiveUserScope(userEmail || demoUser.id);
     setUser(demoUser);
     checkDailyUnlockedState(demoUser);
   };
@@ -147,6 +154,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
       if (session?.user) {
+        setActiveUserScope(session.user.id || session.user.email);
         setUser(session.user);
         checkDailyUnlockedState(session.user);
         syncGoogleUserToDatabase(session.user);
@@ -158,12 +166,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     // Listen for auth state changes
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
+      (event, session) => {
         setSession(session);
         if (session?.user) {
+          setActiveUserScope(session.user.id || session.user.email);
           setUser(session.user);
           checkDailyUnlockedState(session.user);
           syncGoogleUserToDatabase(session.user);
+        } else if (event === 'SIGNED_OUT') {
+          if (typeof window !== 'undefined') {
+            localStorage.removeItem('exambuddy_cohort_user');
+            localStorage.removeItem('exam_buddy_user_profile');
+          }
+          setActiveUserScope(null);
+          setUser(null);
         } else {
           loadDemoUser();
         }
@@ -250,6 +266,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     setUser(null);
     setSession(null);
+    setActiveUserScope(null);
     setIsDailyUnlocked(true);
     setIsSecurityModalOpen(false);
   };
@@ -259,6 +276,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const { data: { session } } = await supabase.auth.getSession();
       setSession(session);
       if (session?.user) {
+        setActiveUserScope(session.user.id || session.user.email);
         setUser(session.user);
         checkDailyUnlockedState(session.user);
         return;

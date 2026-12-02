@@ -47,16 +47,16 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   full_name TEXT NOT NULL,
   handle TEXT UNIQUE,
   avatar_url TEXT,
-  college_name TEXT DEFAULT 'VJTI Mumbai',
-  degree TEXT DEFAULT 'B.Tech',
-  department TEXT DEFAULT 'Computer Engineering',
-  branch TEXT DEFAULT 'Computer Engineering',
-  year_or_semester TEXT DEFAULT 'Semester 5',
+  college_name TEXT DEFAULT '',
+  degree TEXT DEFAULT '',
+  department TEXT DEFAULT '',
+  branch TEXT DEFAULT '',
+  year_or_semester TEXT DEFAULT '',
   daily_goal_minutes INT DEFAULT 60,
   study_streak INT DEFAULT 0,
   streak_count INT DEFAULT 0,
   total_study_minutes INT DEFAULT 0,
-  quiz_accuracy INT DEFAULT 85,
+  quiz_accuracy INT DEFAULT 0,
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -251,6 +251,21 @@ CREATE TABLE IF NOT EXISTS public.study_logs (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- 15. Study Tasks Table (Per-user planner queue)
+CREATE TABLE IF NOT EXISTS public.study_tasks (
+  id TEXT PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  subject_id TEXT,
+  subject_name TEXT DEFAULT 'General',
+  subject_color TEXT DEFAULT '#6366F1',
+  topic_title TEXT NOT NULL,
+  task_type TEXT DEFAULT 'revision',
+  due_text TEXT DEFAULT 'Today',
+  is_high_priority BOOLEAN DEFAULT FALSE,
+  completed BOOLEAN DEFAULT FALSE,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
 -- ====================================================================
 -- RAG VECTOR SIMILARITY SEARCH FUNCTIONS
 -- ====================================================================
@@ -335,22 +350,27 @@ ALTER TABLE public.flashcards ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.quizzes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.mistake_notebook ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.study_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.study_tasks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.campus_cohorts ENABLE ROW LEVEL SECURITY;
 
 -- Profiles: Public read (for leaderboard/cohorts), user can update own profile
 CREATE POLICY "Public profiles can be viewed by all" ON public.profiles FOR SELECT USING (true);
 CREATE POLICY "Users can update own profile" ON public.profiles FOR UPDATE USING (auth.uid() = id);
 
--- Subjects: Public subjects readable by all, users can manage their own
-CREATE POLICY "Subjects are viewable by all" ON public.subjects FOR SELECT USING (true);
-CREATE POLICY "Users can manage own subjects" ON public.subjects FOR ALL USING (auth.uid() = user_id OR user_id IS NULL);
+-- Subjects & Units: Strictly per-user
+DROP POLICY IF EXISTS "Subjects are viewable by all" ON public.subjects;
+DROP POLICY IF EXISTS "Users can manage own subjects" ON public.subjects;
+CREATE POLICY "Users can manage own subjects" ON public.subjects FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
 
--- Units: Viewable by all
-CREATE POLICY "Units are viewable by all" ON public.units FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Units are viewable by all" ON public.units;
+CREATE POLICY "Users can manage units of own subjects" ON public.units FOR ALL
+  USING (EXISTS (SELECT 1 FROM public.subjects s WHERE s.id = subject_id AND s.user_id = auth.uid()))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.subjects s WHERE s.id = subject_id AND s.user_id = auth.uid()));
 
--- Documents & Document Chunks: Viewable for RAG, manageable by owner or anon
-CREATE POLICY "Documents viewable by all" ON public.documents FOR SELECT USING (true);
-CREATE POLICY "Users can insert documents" ON public.documents FOR INSERT WITH CHECK (true);
+-- Documents & Document Chunks: Per-user documents
+DROP POLICY IF EXISTS "Documents viewable by all" ON public.documents;
+DROP POLICY IF EXISTS "Users can insert documents" ON public.documents;
+CREATE POLICY "Users manage own documents" ON public.documents FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
 CREATE POLICY "Document chunks viewable by all" ON public.document_chunks FOR SELECT USING (true);
 CREATE POLICY "Users can insert document chunks" ON public.document_chunks FOR INSERT WITH CHECK (true);
 
@@ -358,15 +378,22 @@ CREATE POLICY "Users can insert document chunks" ON public.document_chunks FOR I
 CREATE POLICY "Classroom exams viewable by all" ON public.classroom_exams FOR SELECT USING (true);
 CREATE POLICY "Classroom exams manageable by all" ON public.classroom_exams FOR ALL USING (true);
 
--- Flashcards & Decks
-CREATE POLICY "Decks viewable by all" ON public.flashcard_decks FOR SELECT USING (true);
-CREATE POLICY "Users manage own decks" ON public.flashcard_decks FOR ALL USING (auth.uid() = user_id OR user_id IS NULL);
-CREATE POLICY "Flashcards viewable by all" ON public.flashcards FOR SELECT USING (true);
-CREATE POLICY "Users manage own flashcards" ON public.flashcards FOR ALL USING (true);
+-- Flashcards & Decks: Per-user
+DROP POLICY IF EXISTS "Decks viewable by all" ON public.flashcard_decks;
+DROP POLICY IF EXISTS "Users manage own decks" ON public.flashcard_decks;
+CREATE POLICY "Users manage own decks" ON public.flashcard_decks FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
 
--- Study Logs: Users manage their study logs
-CREATE POLICY "Users manage own study logs" ON public.study_logs FOR ALL USING (auth.uid() = user_id OR user_id IS NULL);
-CREATE POLICY "Study logs readable by all" ON public.study_logs FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Flashcards viewable by all" ON public.flashcards;
+DROP POLICY IF EXISTS "Users manage own flashcards" ON public.flashcards;
+CREATE POLICY "Users manage own flashcards" ON public.flashcards FOR ALL
+  USING (EXISTS (SELECT 1 FROM public.flashcard_decks d WHERE d.id = deck_id AND d.user_id = auth.uid()))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.flashcard_decks d WHERE d.id = deck_id AND d.user_id = auth.uid()));
+
+-- Study Logs & Study Tasks: Per-user
+DROP POLICY IF EXISTS "Users manage own study logs" ON public.study_logs;
+DROP POLICY IF EXISTS "Study logs readable by all" ON public.study_logs;
+CREATE POLICY "Users manage own study logs" ON public.study_logs FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+CREATE POLICY "Users manage own study tasks" ON public.study_tasks FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
 
 -- Mistake Notebook: Personal error logs
 CREATE POLICY "Users manage own mistake notebook" ON public.mistake_notebook FOR ALL USING (auth.uid() = user_id OR user_id IS NULL);

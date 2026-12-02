@@ -40,6 +40,8 @@ import { usePomodoro } from "@/contexts/PomodoroContext";
 import { isDriveConnectedInStorage, getDriveStorageQuota } from "@/lib/google-drive-service";
 import { getAIAnalyticsSummary } from "@/lib/ai-gateway/logger";
 import { getActiveProvider, getSelectedModel } from "@/lib/ai-service";
+import { getUserSubjects } from "@/lib/subject-service";
+import { getScopedKey, readScopedJson } from "@/lib/user-storage";
 
 export type SidebarState = "open" | "icon" | "hidden";
 
@@ -62,21 +64,21 @@ const navItems = [
     name: "Subjects & Units",
     href: "/subjects",
     icon: BookOpen,
-    badge: "4 Active",
+    badge: null as string | null,
     badgeClass: "bg-white/[0.05] text-[var(--text-secondary)] border-white/10",
   },
   {
     name: "Study Planner",
     href: "/planner",
     icon: CalendarDays,
-    badge: "3 Due",
+    badge: null as string | null,
     badgeClass: "badge-streak border-0",
   },
   {
     name: "Flashcards",
     href: "/flashcards",
     icon: Layers,
-    badge: "12 New",
+    badge: null as string | null,
     badgeClass: "bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/25",
   },
   {
@@ -131,6 +133,11 @@ export function Sidebar({
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isFocusOpen, setIsFocusOpen] = useState(false);
+  const [navCounts, setNavCounts] = useState<{ subjects: number; pendingTasks: number; flashcards: number }>({
+    subjects: 0,
+    pendingTasks: 0,
+    flashcards: 0,
+  });
   const isSignedIn = Boolean(user || userProfile.email);
 
   // Real data state
@@ -244,9 +251,9 @@ export function Sidebar({
         }
       }
 
-      // Calculate actual size of documents stored in localStorage
+      // Calculate actual size of documents stored in user-scoped localStorage
       try {
-        const storedDocs = localStorage.getItem("exam_buddy_documents");
+        const storedDocs = localStorage.getItem(getScopedKey("exam_buddy_documents"));
         if (storedDocs) {
           const parsed = JSON.parse(storedDocs);
           if (Array.isArray(parsed) && parsed.length > 0) {
@@ -278,7 +285,23 @@ export function Sidebar({
       });
     };
 
+    const syncCounts = () => {
+      try {
+        const subjCount = getUserSubjects().length;
+        const tasks = readScopedJson<any[]>("exam_buddy_tasks", []);
+        const pending = Array.isArray(tasks) ? tasks.filter((t) => !t?.completed).length : 0;
+        const cards = readScopedJson<any[]>("exam_buddy_flashcards", []);
+        const cardCount = Array.isArray(cards) ? cards.length : 0;
+        setNavCounts({ subjects: subjCount, pendingTasks: pending, flashcards: cardCount });
+      } catch {}
+    };
+
+    syncCounts();
     syncRealStorage();
+    window.addEventListener("exam_buddy_subjects_updated", syncCounts);
+    window.addEventListener("exam_buddy_tasks_updated", syncCounts);
+    window.addEventListener("exam_buddy_flashcards_updated", syncCounts);
+    window.addEventListener("exam_buddy_documents_updated", syncRealStorage);
 
     // 3. Real AI Tokens Telemetry from Logger
     try {
@@ -319,6 +342,10 @@ export function Sidebar({
 
     return () => {
       window.removeEventListener("exambuddy-profile-updated", syncProfile);
+      window.removeEventListener("exam_buddy_subjects_updated", syncCounts);
+      window.removeEventListener("exam_buddy_tasks_updated", syncCounts);
+      window.removeEventListener("exam_buddy_flashcards_updated", syncCounts);
+      window.removeEventListener("exam_buddy_documents_updated", syncRealStorage);
     };
   }, [user]);
 
@@ -417,6 +444,20 @@ export function Sidebar({
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = pathname === item.href;
+              const dynamicBadge =
+                item.href === "/subjects"
+                  ? navCounts.subjects > 0
+                    ? `${navCounts.subjects} Active`
+                    : null
+                  : item.href === "/planner"
+                  ? navCounts.pendingTasks > 0
+                    ? `${navCounts.pendingTasks} Due`
+                    : null
+                  : item.href === "/flashcards"
+                  ? navCounts.flashcards > 0
+                    ? `${navCounts.flashcards} Cards`
+                    : null
+                  : item.badge;
 
               return (
                 <Link
@@ -446,7 +487,7 @@ export function Sidebar({
                     <span className={cn("truncate", isIcon && "lg:hidden")}>{item.name}</span>
                   </span>
 
-                  {item.badge && (
+                  {dynamicBadge && (
                     <span
                       className={cn(
                         "text-[10px] font-medium px-2 py-0.5 rounded-full border shrink-0",
@@ -454,7 +495,7 @@ export function Sidebar({
                         isIcon && "lg:hidden"
                       )}
                     >
-                      {item.badge}
+                      {dynamicBadge}
                     </span>
                   )}
 
@@ -610,10 +651,10 @@ function NowStudyingWidget({ isIcon }: { isIcon: boolean }) {
       active: Boolean(session?.isRunning),
       timeLeftSec: session?.timeLeftSeconds ?? 0,
       mode: session?.mode ?? ("focus" as "focus" | "shortBreak" | "longBreak"),
-      subjectName: "Data Structures",
-      subjectCode: "DSA",
+      subjectName: "Focus Session",
+      subjectCode: "STUDY",
       subjectColor: "#6366F1",
-      unitTitle: "Unit 3 · Hashing",
+      unitTitle: "Pomodoro Timer Active",
     };
   }, [session?.isRunning, session?.timeLeftSeconds, session?.mode]);
 

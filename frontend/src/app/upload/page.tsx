@@ -15,47 +15,40 @@ import {
 import { FileDropzone } from "@/components/upload/FileDropzone";
 import { DocumentLibrary } from "@/components/upload/DocumentLibrary";
 import { GoogleDrivePickerModal } from "@/components/upload/GoogleDrivePickerModal";
-import { MOCK_DOCUMENT_ITEMS, MOCK_USER } from "@/lib/mock-data";
 import { DocumentUploadItem } from "@/types";
 import { isDriveConnectedInStorage, getDriveStorageQuota } from "@/lib/google-drive-service";
+import { useAuth } from "@/contexts/AuthContext";
+import { readScopedJson, writeScopedJson } from "@/lib/user-storage";
+import {
+  fetchDocumentsFromCloud,
+  upsertDocumentToCloud,
+  deleteDocumentFromCloud,
+} from "@/lib/db-service";
 
 export default function UploadPage() {
-  const [documents, setDocuments] = useState<DocumentUploadItem[]>(MOCK_DOCUMENT_ITEMS);
+  const { user } = useAuth();
+  const [documents, setDocuments] = useState<DocumentUploadItem[]>([]);
   const [isDriveModalOpen, setIsDriveModalOpen] = useState(false);
 
-  // Load and sanitize from localStorage if available
+  // Load user-scoped documents and sync from Supabase when logged in
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem("exam_buddy_documents");
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
-          const sanitized: DocumentUploadItem[] = parsed.map((d: any) => ({
-            id: d.id || `doc-${Date.now()}`,
-            title: d.title || d.name || "Study Document",
-            subjectId: d.subjectId || "cs501",
-            subjectName: d.subjectName || d.subject || "General Knowledge",
-            subjectCode: d.subjectCode || "GK101",
-            subjectColor: d.subjectColor || "#3B82F6",
-            unitTitle: d.unitTitle || undefined,
-            fileType: d.fileType || "pdf",
-            fileSize: d.fileSize || d.size || "2.5 MB",
-            category: d.category || "Lecture Notes",
-            status: d.status === "completed" ? "ready" : (d.status || "ready"),
-            uploadDate: d.uploadDate || d.uploadedAt || "Recently",
-            pages: d.pages || 10,
-            vectorCount: d.vectorCount || 150,
-            summary: d.summary || "Imported study material.",
-            keyTopics: Array.isArray(d.keyTopics) ? d.keyTopics : ["Study Notes", "pgvector RAG"],
-            extractedQuestions: Array.isArray(d.extractedQuestions) ? d.extractedQuestions : [],
-          }));
-          setDocuments(sanitized);
-        }
+    const loadDocs = () => {
+      const local = readScopedJson<DocumentUploadItem[]>("exam_buddy_documents", []);
+      setDocuments(Array.isArray(local) ? local : []);
+    };
+    loadDocs();
+
+    void fetchDocumentsFromCloud().then((cloud) => {
+      if (cloud !== null) {
+        setDocuments(cloud);
+        writeScopedJson("exam_buddy_documents", cloud);
+        window.dispatchEvent(new Event("exam_buddy_documents_updated"));
       }
-    } catch (e) {
-      console.error(e);
-    }
-  }, []);
+    });
+
+    window.addEventListener("exam_buddy_documents_updated", loadDocs);
+    return () => window.removeEventListener("exam_buddy_documents_updated", loadDocs);
+  }, [user]);
 
   const handleFileUploaded = (item: any) => {
     const sanitizedItem: DocumentUploadItem = {
@@ -80,25 +73,21 @@ export default function UploadPage() {
 
     setDocuments((prev) => {
       const updated = [sanitizedItem, ...prev];
-      try {
-        localStorage.setItem("exam_buddy_documents", JSON.stringify(updated));
-      } catch (e) {
-        console.error(e);
-      }
+      writeScopedJson("exam_buddy_documents", updated);
+      window.dispatchEvent(new Event("exam_buddy_documents_updated"));
       return updated;
     });
+    void upsertDocumentToCloud(sanitizedItem);
   };
 
   const handleDeleteDocument = (id: string) => {
     setDocuments((prev) => {
       const updated = prev.filter((d) => d.id !== id);
-      try {
-        localStorage.setItem("exam_buddy_documents", JSON.stringify(updated));
-      } catch (e) {
-        console.error(e);
-      }
+      writeScopedJson("exam_buddy_documents", updated);
+      window.dispatchEvent(new Event("exam_buddy_documents_updated"));
       return updated;
     });
+    void deleteDocumentFromCloud(id);
   };
 
   // Google Drive BYOS Connection & Quota State
@@ -161,7 +150,7 @@ export default function UploadPage() {
             <div
               className="h-full bg-gradient-to-r from-blue-500 to-indigo-500 rounded-full"
               style={{
-                width: `${driveQuota ? Math.min(100, (driveQuota.usageGB / driveQuota.limitGB) * 100) : 25}%`,
+                width: `${driveQuota ? Math.min(100, (driveQuota.usageGB / driveQuota.limitGB) * 100) : 0}%`,
               }}
             />
           </div>
