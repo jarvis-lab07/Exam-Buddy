@@ -102,14 +102,13 @@ export function CohortLeaderboard() {
                           <span className="text-sm font-semibold text-theme-primary">{student.name}</span>
                           <span className="text-xs text-theme-muted">{student.handle}</span>
                         </div>
-                        <div className="flex items-center gap-3 text-xs text-theme-secondary mt-0.5">
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-theme-secondary mt-0.5">
                           <span className="flex items-center gap-1">
-                            <Flame className="w-3 h-3 text-amber-400" />
+                            <Flame className="w-3 h-3 text-amber-600 dark:text-amber-400" />
                             {student.streakDays}d streak
                           </span>
-                          <span>·</span>
                           <span className="flex items-center gap-1">
-                            <Target className="w-3 h-3 text-emerald-400" />
+                            <Target className="w-3 h-3 text-emerald-700 dark:text-emerald-400" />
                             {student.quizAccuracy}% accuracy
                           </span>
                         </div>

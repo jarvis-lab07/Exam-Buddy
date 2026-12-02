@@ -75,33 +75,31 @@ export default function ExamSimulatorPage() {
       <section className="relative overflow-hidden rounded-2xl card p-6 sm:p-8 border-t-2 border-rose-500/50">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2 max-w-2xl">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-semibold">
-              <Zap className="w-3.5 h-3.5 text-rose-400" />
-              <span>Negative Marking Engine & Speed Tracker</span>
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs font-semibold">
+              <Zap className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+              <span>Negative Marking Engine &amp; Speed Tracker</span>
             </div>
 
             <h1 className="text-2xl sm:text-3xl font-extrabold text-[var(--text-primary)] tracking-tight">
-              Competitive Exam Simulator & Practice Arena
+              Competitive Exam Simulator &amp; Practice Arena
             </h1>
 
             <p className="text-[var(--text-secondary)] text-sm sm:text-base leading-relaxed font-medium">
               Train under realistic exam pressure. Features real-time countdown clocks, per-question speed metrics, negative marking calculations, and automated error logging into the Mistake Notebook.
             </p>
 
-            <div className="pt-2 flex flex-wrap items-center gap-4 text-xs text-[var(--text-muted)]">
+            <div className="pt-2 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[var(--text-muted)]">
               <span className="flex items-center gap-1.5">
-                <Target className="w-4 h-4 text-rose-400" />
-                Negative Marking: <strong className="text-rose-300">+4 / -1 Penalty</strong>
+                <Target className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+                Negative Marking: <strong className="text-rose-700 dark:text-rose-300">+4 / -1 Penalty</strong>
               </span>
-              <span className="text-[var(--border-card)]">•</span>
               <span className="flex items-center gap-1.5">
-                <Clock className="w-4 h-4 text-amber-400" />
-                Speed Metric: <strong className="text-emerald-400">Seconds / Question</strong>
+                <Clock className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                Speed Metric: <strong className="text-emerald-700 dark:text-emerald-400">Seconds / Question</strong>
               </span>
-              <span className="text-[var(--border-card)]">•</span>
               <span className="flex items-center gap-1.5">
-                <AlertCircle className="w-4 h-4 text-cyan-400" />
-                Error Handling: <strong className="text-cyan-300">Auto-saved Mistake Notebook</strong>
+                <AlertCircle className="w-4 h-4 text-cyan-700 dark:text-cyan-400" />
+                Error Handling: <strong className="text-cyan-700 dark:text-cyan-300">Auto-saved Mistake Notebook</strong>
               </span>
             </div>
           </div>
@@ -119,9 +117,9 @@ export default function ExamSimulatorPage() {
 
             <Link
               href="/flashcards?filterDeck=deck-mistakes"
-              className="px-4 py-3.5 rounded-2xl bg-[var(--input-bg)] hover:bg-[var(--bg-elevated)] border border-[var(--border-card)] text-[var(--text-secondary)] hover:text-white font-bold text-sm flex items-center justify-center gap-2 transition-all"
+              className="px-4 py-3.5 rounded-2xl bg-[var(--input-bg)] hover:bg-[var(--bg-elevated)] border border-[var(--border-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-bold text-sm flex items-center justify-center gap-2 transition-all"
             >
-              <BookOpen className="w-4 h-4 text-rose-400" />
+              <BookOpen className="w-4 h-4 text-rose-600 dark:text-rose-400" />
               <span>Mistake Notebook</span>
             </Link>
           </div>
@@ -180,16 +178,15 @@ export default function ExamSimulatorPage() {
                   </p>
                 </div>
 
-                <div className="pt-2 border-t border-[var(--border-card)] flex items-center justify-between text-xs text-[var(--text-secondary)] font-mono">
+                <div className="pt-2 border-t border-[var(--border-card)] flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-xs text-[var(--text-secondary)] font-mono">
                   <span className="flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5 text-amber-400" />
+                    <Clock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                     {preset.durationMinutes} mins
                   </span>
-                  <span>•</span>
                   <span>{preset.questionCount} Questions</span>
                 </div>
 
-                <div className="text-[11px] text-rose-400 font-semibold bg-rose-500/10 p-2 rounded-xl border border-rose-500/20 text-center">
+                <div className="text-[11px] text-rose-700 dark:text-rose-400 font-semibold bg-rose-500/10 p-2 rounded-xl border border-rose-500/20 text-center">
                   {preset.markingRule}
                 </div>
               </div>

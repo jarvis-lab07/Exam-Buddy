@@ -202,20 +202,19 @@ export default function DashboardPage() {
               <strong className="text-theme-primary font-bold">7-day streak</strong> going.
             </p>
 
-            <div className="pt-1 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-theme-secondary">
+            <div className="pt-1 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-theme-secondary">
               <span className="flex items-center gap-1.5">
-                <CalendarDays className="w-4 h-4 text-violet-500 dark:text-violet-400" />
+                <CalendarDays className="w-4 h-4 text-violet-600 dark:text-violet-400" />
                 Sem 3 Midterms — Oct 18, 2026
               </span>
-              <span className="hidden sm:inline opacity-40">·</span>
               <span className="flex items-center gap-1.5">
-                <BrainCircuit className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+                <BrainCircuit className="w-4 h-4 text-cyan-700 dark:text-cyan-400" />
                 AI Mastery Prediction: 89%
               </span>
             </div>
           </div>
 
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
             <Link
               href="/planner"
               className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm shadow-md transition-colors"
@@ -225,9 +224,9 @@ export default function DashboardPage() {
             </Link>
             <Link
               href="/exam"
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-rose-600/15 hover:bg-rose-600/25 border border-rose-500/30 text-rose-300 font-semibold text-sm transition-colors"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-rose-600/15 hover:bg-rose-600/25 border border-rose-500/30 text-rose-700 dark:text-rose-300 font-semibold text-sm transition-colors"
             >
-              <Trophy className="w-4 h-4 text-rose-400" />
+              <Trophy className="w-4 h-4 text-rose-600 dark:text-rose-400" />
               Exam Simulator
             </Link>
             <Link
@@ -628,11 +627,9 @@ export default function DashboardPage() {
                 </div>
                 <div className="min-w-0">
                   <h4 className="text-xs font-semibold text-[var(--text-primary)] truncate">{doc.title}</h4>
-                  <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-[var(--text-muted)]">
-                    <span style={{ color: doc.subjectColor }}>{doc.subjectCode}</span>
-                    <span>•</span>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[11px] text-[var(--text-muted)]">
+                    <span className="font-semibold" style={{ color: doc.subjectColor }}>{doc.subjectCode}</span>
                     <span>{doc.fileSize}</span>
-                    <span>•</span>
                     <span>{doc.uploadDate}</span>
                   </div>
                 </div>
@@ -820,44 +817,43 @@ function BentoDensityChart({ className }: { className?: string }) {
 
       {/* Expandable "How to read" Guide Card */}
       {showGuide && (
-        <div className="p-3.5 rounded-xl bg-violet-950/40 border border-violet-500/30 text-xs text-violet-200 space-y-2 animate-in fade-in duration-200">
-          <div className="flex items-center justify-between font-bold text-violet-100">
+        <div className="p-3.5 rounded-xl bg-violet-500/10 dark:bg-violet-950/40 border border-violet-500/30 text-xs text-[var(--text-primary)] space-y-2 animate-in fade-in duration-200">
+          <div className="flex items-center justify-between font-bold text-violet-700 dark:text-violet-100">
             <span className="flex items-center gap-1.5">
               💡 Quick Guide: How to Read Your Study Density
             </span>
             <button
               type="button"
               onClick={() => setShowGuide(false)}
-              className="text-violet-400 hover:text-violet-200 text-xs font-bold"
+              className="text-violet-700 dark:text-violet-300 hover:text-violet-900 dark:hover:text-violet-100 text-xs font-bold"
             >
               ✕ Close
             </button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] pt-1 border-t border-violet-500/20">
-            <div className="bg-black/20 p-2 rounded-lg border border-white/5">
-              <span className="font-bold text-amber-300 block mb-0.5">1. Height = Duration</span>
+            <div className="bg-[var(--bg-elevated)] p-2 rounded-lg border border-[var(--border-card)] text-[var(--text-secondary)]">
+              <span className="font-bold text-amber-700 dark:text-amber-300 block mb-0.5">1. Height = Duration</span>
               Higher bar means more focus time in that 1-hour block (up to 60 mins max).
             </div>
-            <div className="bg-black/20 p-2 rounded-lg border border-white/5">
-              <span className="font-bold text-cyan-300 block mb-0.5">2. Colors = Subjects</span>
+            <div className="bg-[var(--bg-elevated)] p-2 rounded-lg border border-[var(--border-card)] text-[var(--text-secondary)]">
+              <span className="font-bold text-cyan-700 dark:text-cyan-300 block mb-0.5">2. Colors = Subjects</span>
               Stacked colors show which subjects you studied during that specific hour.
             </div>
-            <div className="bg-black/20 p-2 rounded-lg border border-white/5">
-              <span className="font-bold text-emerald-300 block mb-0.5">3. Hover for Details</span>
-              Hover any bar to see exact minutes per subject & click legends to filter.
+            <div className="bg-[var(--bg-elevated)] p-2 rounded-lg border border-[var(--border-card)] text-[var(--text-secondary)]">
+              <span className="font-bold text-emerald-700 dark:text-emerald-300 block mb-0.5">3. Hover for Details</span>
+              Hover any bar to see exact minutes per subject &amp; click legends to filter.
             </div>
           </div>
         </div>
       )}
 
       {/* Insights summary pill */}
-      <div className="flex items-center justify-between gap-2 text-[11px] px-3 py-1.5 rounded-lg bg-[var(--input-bg)]/60 border border-[var(--border-card)] text-[var(--text-secondary)] flex-wrap">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="inline-flex items-center gap-1 font-semibold text-amber-400">
-            <Zap className="w-3 h-3 text-amber-400" /> Peak: {String(peakHourObj.hour).padStart(2, "0")}:00 ({peakHourObj.minutes}m)
+      <div className="flex items-center justify-between gap-2 text-[11px] px-3 py-1.5 rounded-lg bg-[var(--input-bg)] border border-[var(--border-card)] text-[var(--text-secondary)] flex-wrap">
+        <div className="flex items-center gap-x-4 gap-y-1.5 flex-wrap">
+          <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-400">
+            <Zap className="w-3 h-3 text-amber-600 dark:text-amber-400" /> Peak: {String(peakHourObj.hour).padStart(2, "0")}:00 ({peakHourObj.minutes}m)
           </span>
-          <span className="text-[var(--text-muted)]">•</span>
-          <span className="inline-flex items-center gap-1 font-semibold text-violet-300">
+          <span className="inline-flex items-center gap-1 font-semibold text-violet-700 dark:text-violet-300">
             🎯 Top Focus: {topSubjectObj.name} ({Math.floor(topSubjectObj.minutes / 60)}h {topSubjectObj.minutes % 60}m)
           </span>
         </div>
@@ -1001,8 +997,8 @@ function BentoDensityChart({ className }: { className?: string }) {
               className={cn(
                 "inline-flex items-center gap-1.5 text-[10px] font-semibold px-2 py-0.5 rounded transition-all cursor-pointer",
                 hoveredSubject === l.fullName
-                  ? "bg-white/10 text-white shadow-sm scale-105"
-                  : "text-[var(--text-secondary)] hover:text-white"
+                  ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] ring-1 ring-[var(--border-hover)] shadow-sm scale-105"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               )}
             >
               <span
@@ -1091,7 +1087,7 @@ function BentoNextTwoHours({ className }: { className?: string }) {
                     className={cn(
                       "text-[9px] font-semibold px-1.5 py-0.5 rounded-md",
                       i === 0
-                        ? "bg-violet-500/15 text-violet-300 border border-violet-500/25"
+                        ? "bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/25"
                         : "bg-[var(--input-bg)] text-[var(--text-secondary)] border border-[var(--border-card)]"
                     )}
                   >
@@ -1114,12 +1110,12 @@ function BentoNextTwoHours({ className }: { className?: string }) {
                       {ev.subjectName}
                     </span>
                     {ev.type === "quiz" && (
-                      <span className="text-[9px] font-semibold px-1.5 py-px rounded-md bg-cyan-500/15 text-cyan-300 border border-cyan-500/25">
+                      <span className="text-[9px] font-semibold px-1.5 py-px rounded-md bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/25">
                         Quiz
                       </span>
                     )}
                     {ev.type === "lecture" && (
-                      <span className="text-[9px] font-semibold px-1.5 py-px rounded-md bg-indigo-500/15 text-indigo-300 border border-indigo-500/25">
+                      <span className="text-[9px] font-semibold px-1.5 py-px rounded-md bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25">
                         Lecture
                       </span>
                     )}

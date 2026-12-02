@@ -54,11 +54,11 @@ export function HourlyRings({
   return (
     <div className="card p-3 space-y-2">
       <div className="flex items-center justify-between px-0.5">
-        <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-[#9B99B5]">
-          <Activity className="w-3.5 h-3.5 text-cyan-400" />
+        <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--text-secondary)]">
+          <Activity className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
           Hourly Progress
         </span>
-        <span className="text-[10px] text-[#5A5875] font-mono">
+        <span className="text-[10px] text-[var(--text-muted)] font-mono">
           {String(startHour).padStart(2, "0")}:00 → {String(endHour).padStart(2, "0")}:00
         </span>
       </div>
@@ -138,7 +138,7 @@ export function HourlyRings({
                   </span>
                 </div>
               </div>
-              <span className="text-[10px] text-[#5A5875] font-mono w-8 text-right shrink-0">
+              <span className="text-[10px] text-[var(--text-muted)] font-mono w-8 text-right shrink-0">
                 {minutes}m
               </span>
               {isNow && (

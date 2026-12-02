@@ -259,10 +259,10 @@ export function LectureNotesPanel({
 
       {/* Notes List */}
       {notes.length === 0 ? (
-        <div className="glass-card p-8 rounded-2xl border border-white/[0.08] text-center text-[#5A5875]">
-          <FileText className="w-6 h-6 mx-auto mb-2 opacity-50 text-violet-400" />
-          <p className="text-xs font-semibold">No notes generated yet for this lecture.</p>
-          <p className="text-[11px] mt-1 opacity-70">
+        <div className="glass-card p-8 rounded-2xl border border-[var(--border-card)] text-center text-[var(--text-muted)]">
+          <FileText className="w-6 h-6 mx-auto mb-2 opacity-70 text-violet-600 dark:text-violet-400" />
+          <p className="text-xs font-semibold text-[var(--text-secondary)]">No notes generated yet for this lecture.</p>
+          <p className="text-[11px] mt-1">
             Click one of the AI generator buttons above to instantly generate structured study notes!
           </p>
         </div>
@@ -274,13 +274,13 @@ export function LectureNotesPanel({
             return (
               <div
                 key={note.id}
-                className="glass-card p-4 rounded-2xl border border-white/[0.08] space-y-2 bg-white/[0.02]"
+                className="glass-card p-4 rounded-2xl border border-[var(--border-card)] space-y-2 bg-[var(--bg-card)]"
               >
-                <div className="flex items-center justify-between border-b border-white/[0.06] pb-2">
+                <div className="flex items-center justify-between border-b border-[var(--border-card)] pb-2">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-white">{cleanTitle}</span>
+                    <span className="text-xs font-bold text-[var(--text-primary)]">{cleanTitle}</span>
                     {note.timestampSec !== undefined && (
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25">
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25">
                         [{formatTimestamp(note.timestampSec)}]
                       </span>
                     )}
@@ -290,15 +290,15 @@ export function LectureNotesPanel({
                     <button
                       type="button"
                       onClick={() => handleCopy(note.id, note.content)}
-                      className="p-1.5 rounded-lg text-[#9B99B5] hover:text-white hover:bg-white/[0.06] transition-colors"
+                      className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
                       title="Copy note markdown"
                     >
-                      {copiedId === note.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedId === note.id ? <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                     </button>
                     <button
                       type="button"
                       onClick={() => onDeleteNote(note.id)}
-                      className="p-1.5 rounded-lg text-[#5A5875] hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                      className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
                       title="Delete note"
                     >
                       <Trash2 className="w-3.5 h-3.5" />

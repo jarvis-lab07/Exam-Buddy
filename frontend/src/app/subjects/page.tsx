@@ -178,29 +178,28 @@ export default function SubjectsPage() {
       <section className="relative overflow-hidden rounded-2xl glass-card p-6 sm:p-8 border border-white/[0.1] border-t-2 border-indigo-500/40">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2 max-w-2xl">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-xs font-semibold">
-              <GraduationCap className="w-3.5 h-3.5 text-indigo-400" />
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-indigo-700 dark:text-indigo-300 text-xs font-semibold">
+              <GraduationCap className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
               <span>Universal Academic Syllabus Tree</span>
             </div>
 
             <h1 className="text-2xl sm:text-3xl font-extrabold text-[var(--text-primary)] tracking-tight">
-              Syllabus & Course Explorer
+              Syllabus &amp; Course Explorer
             </h1>
 
             <p className="text-[var(--text-secondary)] text-sm sm:text-base leading-relaxed font-medium">
               Browse syllabus trees, topic checklists, lecture notes, and AI-powered active recall units across all degree disciplines.
             </p>
 
-            <div className="pt-2 flex flex-wrap items-center gap-4 text-xs text-slate-400">
+            <div className="pt-2 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[var(--text-muted)]">
               <span className="flex items-center gap-1.5">
-                <BookOpen className="w-4 h-4 text-indigo-400" />
-                Total Active Courses: <strong className="text-slate-200">{subjects.length} Subjects</strong>
+                <BookOpen className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                Total Active Courses: <strong className="text-[var(--text-primary)]">{subjects.length} Subjects</strong>
               </span>
-              <span className="text-slate-600">•</span>
               <span className="flex items-center gap-1.5">
-                <Layers className="w-4 h-4 text-violet-400" />
+                <Layers className="w-4 h-4 text-violet-600 dark:text-violet-400" />
                 Curriculum Units:{" "}
-                <strong className="text-emerald-400">
+                <strong className="text-emerald-700 dark:text-emerald-400">
                   {subjects.reduce((acc, s) => acc + (s.units?.length || s.totalUnits || 0), 0)} Units Loaded
                 </strong>
               </span>
@@ -211,9 +210,9 @@ export default function SubjectsPage() {
           <div className="shrink-0 flex flex-wrap items-center gap-3">
             <button
               onClick={() => setIsSetupModalOpen(true)}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-300 font-bold text-sm transition-all shadow-md shadow-cyan-500/10"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-700 dark:text-cyan-300 font-bold text-sm transition-all shadow-md shadow-cyan-500/10"
             >
-              <SlidersHorizontal className="w-4 h-4 text-cyan-400" />
+              <SlidersHorizontal className="w-4 h-4 text-cyan-700 dark:text-cyan-400" />
               <span>Configure 5 Syllabus Subjects</span>
             </button>
 

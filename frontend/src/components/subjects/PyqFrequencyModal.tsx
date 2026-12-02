@@ -148,11 +148,10 @@ export function PyqFrequencyModal({
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <div className="flex items-center gap-2 text-xs">
-                          <span className="font-bold text-indigo-400">{entry.subjectCode}</span>
-                          <span className="text-theme-muted">·</span>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                          <span className="font-bold text-indigo-700 dark:text-indigo-400">{entry.subjectCode}</span>
                           <span className="text-theme-secondary">{entry.topicName}</span>
-                          <span className="text-theme-muted">· {entry.loggedAt}</span>
+                          <span className="text-theme-muted">{entry.loggedAt}</span>
                         </div>
                         <h4 className="text-sm font-bold text-theme-primary mt-1">{entry.question}</h4>
                       </div>

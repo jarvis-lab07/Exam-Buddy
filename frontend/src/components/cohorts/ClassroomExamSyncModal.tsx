@@ -2335,7 +2335,7 @@ export function ClassroomExamSyncModal({ isOpen, onClose }: ClassroomExamSyncMod
         {/* LIST OF SHARED EXAMS */}
         <div className="mt-4 space-y-4 max-h-[440px] overflow-y-auto pr-1">
           {filteredExams.length === 0 ? (
-            <div className="py-12 text-center text-slate-500 text-xs">
+            <div className="py-12 text-center text-[var(--text-muted)] text-xs">
               No cohort exams match your search filter.
             </div>
           ) : (
@@ -2413,10 +2413,9 @@ export function ClassroomExamSyncModal({ isOpen, onClose }: ClassroomExamSyncMod
                         </span>
                       </div>
 
-                      <div className="text-[10px] text-slate-500 pt-1 flex items-center gap-3 flex-wrap">
+                      <div className="text-[10px] text-[var(--text-muted)] pt-1 flex items-center gap-x-4 gap-y-1 flex-wrap">
                         <span>Shared by: {exam.addedBy}</span>
-                        <span>•</span>
-                        <span className="text-violet-400 font-medium flex items-center gap-1">
+                        <span className="text-violet-700 dark:text-violet-400 font-medium flex items-center gap-1">
                           <Users className="w-3 h-3" /> {exam.syncedCount} Classmates Synced
                         </span>
                       </div>
@@ -2454,39 +2453,39 @@ export function ClassroomExamSyncModal({ isOpen, onClose }: ClassroomExamSyncMod
 
                     {/* Countdown Timer Widget & Sync CTA */}
                     <div className="flex flex-col items-end justify-between gap-3 shrink-0">
-                      <div className="flex items-center gap-2 bg-[#090a14] border border-violet-500/30 px-3 py-2 rounded-2xl shadow-inner">
+                      <div className="flex items-center gap-2 bg-[var(--bg-card)] border border-violet-500/30 px-3 py-2 rounded-2xl shadow-inner">
                         <div className="text-center">
-                          <span className="text-base font-black text-white font-mono">
+                          <span className="text-base font-black text-[var(--text-primary)] font-mono">
                             {String(time.days).padStart(2, '0')}
                           </span>
-                          <span className="block text-[9px] uppercase font-bold text-slate-500">
+                          <span className="block text-[9px] uppercase font-bold text-[var(--text-muted)]">
                             Days
                           </span>
                         </div>
-                        <span className="text-slate-600 font-mono text-sm">:</span>
+                        <span className="text-[var(--text-muted)] font-mono text-sm">:</span>
                         <div className="text-center">
-                          <span className="text-base font-black text-white font-mono">
+                          <span className="text-base font-black text-[var(--text-primary)] font-mono">
                             {String(time.hours).padStart(2, '0')}
                           </span>
-                          <span className="block text-[9px] uppercase font-bold text-slate-500">
+                          <span className="block text-[9px] uppercase font-bold text-[var(--text-muted)]">
                             Hrs
                           </span>
                         </div>
-                        <span className="text-slate-600 font-mono text-sm">:</span>
+                        <span className="text-[var(--text-muted)] font-mono text-sm">:</span>
                         <div className="text-center">
-                          <span className="text-base font-black text-white font-mono">
+                          <span className="text-base font-black text-[var(--text-primary)] font-mono">
                             {String(time.mins).padStart(2, '0')}
                           </span>
-                          <span className="block text-[9px] uppercase font-bold text-slate-500">
+                          <span className="block text-[9px] uppercase font-bold text-[var(--text-muted)]">
                             Min
                           </span>
                         </div>
-                        <span className="text-slate-600 font-mono text-sm">:</span>
+                        <span className="text-[var(--text-muted)] font-mono text-sm">:</span>
                         <div className="text-center">
-                          <span className="text-base font-black text-violet-400 font-mono">
+                          <span className="text-base font-black text-violet-700 dark:text-violet-400 font-mono">
                             {String(time.secs).padStart(2, '0')}
                           </span>
-                          <span className="block text-[9px] uppercase font-bold text-slate-500">
+                          <span className="block text-[9px] uppercase font-bold text-[var(--text-muted)]">
                             Sec
                           </span>
                         </div>
@@ -2497,7 +2496,7 @@ export function ClassroomExamSyncModal({ isOpen, onClose }: ClassroomExamSyncMod
                         disabled={isSynced}
                         className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition-all shadow-md ${
                           isSynced
-                            ? 'bg-emerald-950 text-emerald-400 border border-emerald-500/40 cursor-default'
+                            ? 'bg-emerald-500/15 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-400 border border-emerald-500/40 cursor-default'
                             : 'bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white shadow-violet-600/30'
                         }`}
                       >

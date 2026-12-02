@@ -329,7 +329,7 @@ export function HourlyTimeline({
                 <span
                   className={cn(
                     "w-full pt-2 pl-3 text-[11px] font-mono font-bold text-right pr-3 shrink-0",
-                    isCurrentHour ? "text-amber-400" : "text-[#5A5875]"
+                    isCurrentHour ? "text-amber-600 dark:text-amber-400" : "text-[var(--text-muted)]"
                   )}
                   style={{ width: TIME_GUTTER, marginLeft: -TIME_GUTTER }}
                 >
@@ -363,10 +363,10 @@ export function HourlyTimeline({
 
           {/* Empty state when no events match filter */}
           {eventsWithPositions.length === 0 && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center p-8 text-center text-[#5A5875]">
-              <CalendarClock className="w-8 h-8 mb-2 opacity-50" />
-              <p className="text-xs font-semibold">No study sessions scheduled for {selectedDay}.</p>
-              <p className="text-[11px] mt-1 opacity-70">Switch day tab or click Schedule Session above.</p>
+            <div className="absolute inset-0 flex flex-col items-center justify-center p-8 text-center text-[var(--text-muted)]">
+              <CalendarClock className="w-8 h-8 mb-2 opacity-70" />
+              <p className="text-xs font-semibold text-[var(--text-secondary)]">No study sessions scheduled for {selectedDay}.</p>
+              <p className="text-[11px] mt-1">Switch day tab or click Schedule Session above.</p>
             </div>
           )}
 
@@ -494,8 +494,8 @@ export function HourlyTimeline({
                         className={cn(
                           "p-1 rounded-md transition-colors",
                           completed
-                            ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
-                            : "bg-white/[0.04] text-[#5A5875] hover:text-white hover:bg-white/[0.08] border border-white/[0.06]"
+                            ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30"
+                            : "bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-[var(--border-card)]"
                         )}
                         title={completed ? "Mark incomplete" : "Mark complete"}
                       >

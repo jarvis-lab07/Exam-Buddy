@@ -22,11 +22,11 @@
   --accent-rose: #ef4444;        /* Error / Warning Rose */
   --text-primary: #f8fafc;       /* Crisp bright white text */
   --text-secondary: #cbd5e1;     /* High-contrast secondary text (slate-300) */
-  --text-muted: #94a3b8;        /* Readable muted text (slate-400) */
+  --text-muted: #9fb0c7;        /* Readable muted text (>= 5.1:1 on all dark surfaces) */
   --input-bg: #1c1d2b;          /* Input bar background */
-  --input-border: rgba(255, 255, 255, 0.14); /* Subtle input outline */
+  --input-border: rgba(255, 255, 255, 0.16); /* Visible input outline */
   --input-text: #f8fafc;
-  --input-placeholder: #64748b;
+  --input-placeholder: #94a3b8; /* >= 5.0:1 on #1c1d2b */
   --radius-card: 16px;
   --shadow-card: 0 8px 30px -4px rgba(0, 0, 0, 0.5);
   --shadow-dropdown: 0 16px 40px -4px rgba(0, 0, 0, 0.75);
@@ -50,11 +50,11 @@
   --accent-rose: #e11d48;
   --text-primary: #0f172a;       /* Deep slate-900 high-contrast text */
   --text-secondary: #334155;     /* Slate-700 secondary text (WCAG AAA) */
-  --text-muted: #64748b;        /* Slate-500 readable muted text (WCAG AA > 4.5:1) */
+  --text-muted: #475569;        /* Slate-600 readable muted text (>= 6.8:1 even on #f1f5f9) */
   --input-bg: #ffffff;
   --input-border: #cbd5e1;       /* Visible input borders */
   --input-text: #0f172a;
-  --input-placeholder: #94a3b8;
+  --input-placeholder: #64748b; /* >= 4.7:1 on #ffffff */
   --radius-card: 16px;
   --shadow-card: 0 4px 18px -2px rgba(15, 23, 42, 0.07);
   --shadow-dropdown: 0 12px 32px -4px rgba(15, 23, 42, 0.12);
@@ -89,7 +89,7 @@
 }
 
 @theme inline {
-  --color-base: var(--bg-base);
+  --color-theme-base: var(--bg-base);
   --color-surface: var(--bg-surface);
   --color-elevated: var(--bg-elevated);
   --color-card: var(--bg-card);
@@ -248,9 +248,19 @@ label, .label-caption {
   border-color: var(--input-border);
 }
 
+/* Dark/Nature Theme: Prevent low-contrast dark-gray utility text on dark cards/modals */
+[data-theme="dark"] [class*="text-[#5A5875]"],
+[data-theme="nature"] [class*="text-[#5A5875]"],
+[data-theme="dark"] .text-slate-500:not([class*="bg-white"], [class*="bg-slate-200"], [class*="bg-slate-300"]),
+[data-theme="nature"] .text-slate-500:not([class*="bg-white"], [class*="bg-slate-200"], [class*="bg-slate-300"]),
+[data-theme="dark"] .text-slate-600:not([class*="bg-white"], [class*="bg-slate-200"], [class*="bg-slate-300"]),
+[data-theme="nature"] .text-slate-600:not([class*="bg-white"], [class*="bg-slate-200"], [class*="bg-slate-300"]) {
+  color: var(--text-muted) !important;
+}
+
 [data-theme="dark"] input::placeholder,
 [data-theme="dark"] textarea::placeholder {
-  color: var(--input-placeholder);
+  color: var(--input-placeholder) !important;
 }
 
 [data-theme="dark"] select option {
@@ -267,14 +277,14 @@ label, .label-caption {
 [data-theme="light"] input,
 [data-theme="light"] textarea,
 [data-theme="light"] select {
-  color: var(--text-primary);
-  background-color: var(--input-bg);
-  border-color: var(--input-border);
+  color: var(--text-primary) !important;
+  background-color: var(--input-bg) !important;
+  border-color: var(--input-border) !important;
 }
 
 [data-theme="light"] input::placeholder,
 [data-theme="light"] textarea::placeholder {
-  color: var(--input-placeholder);
+  color: var(--input-placeholder) !important;
 }
 
 [data-theme="light"] select option {
@@ -292,7 +302,7 @@ label, .label-caption {
   box-shadow: var(--shadow-card);
 }
 
-/* Light Theme: Card Headings & Text High-Contrast Safeguards */
+/* Light Theme: Card & Modal Headings High-Contrast Safeguards */
 [data-theme="light"] .card h1,
 [data-theme="light"] .card h2,
 [data-theme="light"] .card h3,
@@ -309,6 +319,10 @@ label, .label-caption {
 [data-theme="light"] main h2,
 [data-theme="light"] main h3,
 [data-theme="light"] main h4,
+[data-theme="light"] .fixed h1,
+[data-theme="light"] .fixed h2,
+[data-theme="light"] .fixed h3,
+[data-theme="light"] .fixed h4,
 [data-theme="light"] h1.text-white,
 [data-theme="light"] h2.text-white,
 [data-theme="light"] h3.text-white,
@@ -317,53 +331,63 @@ label, .label-caption {
   color: var(--text-primary) !important;
 }
 
-/* Prevent white text on white cards/page in light mode (excluding colored buttons & badges) */
-[data-theme="light"] .card .text-white:not(button, button *, a[class*="bg-"], [class*="bg-violet"], [class*="bg-indigo"], [class*="bg-rose"], [class*="bg-emerald"], [class*="bg-cyan"], [class*="bg-red"], [class*="bg-amber"], [class*="bg-gradient"]),
-[data-theme="light"] .glass-card .text-white:not(button, button *, a[class*="bg-"], [class*="bg-violet"], [class*="bg-indigo"], [class*="bg-rose"], [class*="bg-emerald"], [class*="bg-cyan"], [class*="bg-red"], [class*="bg-amber"], [class*="bg-gradient"]),
-[data-theme="light"] main .text-white:not(button, button *, a[class*="bg-"], [class*="bg-violet"], [class*="bg-indigo"], [class*="bg-rose"], [class*="bg-emerald"], [class*="bg-cyan"], [class*="bg-red"], [class*="bg-amber"], [class*="bg-gradient"]) {
+/* Prevent white text on white cards/page/modals in light mode (excluding colored buttons, badges, and .always-dark blocks) */
+[data-theme="light"] .card .text-white:not(.always-dark, .always-dark *, button, button *, a[class*="bg-"], [class*="bg-violet-6"], [class*="bg-violet-500"], [class*="bg-indigo-6"], [class*="bg-indigo-500"], [class*="bg-rose-6"], [class*="bg-rose-500"], [class*="bg-emerald-6"], [class*="bg-emerald-500"], [class*="bg-cyan-6"], [class*="bg-cyan-500"], [class*="bg-red-6"], [class*="bg-red-500"], [class*="bg-amber-6"], [class*="bg-amber-7"], [class*="bg-purple-6"], [class*="bg-blue-6"], [class*="bg-gradient"]),
+[data-theme="light"] .glass-card .text-white:not(.always-dark, .always-dark *, button, button *, a[class*="bg-"], [class*="bg-violet-6"], [class*="bg-violet-500"], [class*="bg-indigo-6"], [class*="bg-indigo-500"], [class*="bg-rose-6"], [class*="bg-rose-500"], [class*="bg-emerald-6"], [class*="bg-emerald-500"], [class*="bg-cyan-6"], [class*="bg-cyan-500"], [class*="bg-red-6"], [class*="bg-red-500"], [class*="bg-amber-6"], [class*="bg-amber-7"], [class*="bg-purple-6"], [class*="bg-blue-6"], [class*="bg-gradient"]),
+[data-theme="light"] main .text-white:not(.always-dark, .always-dark *, button, button *, a[class*="bg-"], [class*="bg-violet-6"], [class*="bg-violet-500"], [class*="bg-indigo-6"], [class*="bg-indigo-500"], [class*="bg-rose-6"], [class*="bg-rose-500"], [class*="bg-emerald-6"], [class*="bg-emerald-500"], [class*="bg-cyan-6"], [class*="bg-cyan-500"], [class*="bg-red-6"], [class*="bg-red-500"], [class*="bg-amber-6"], [class*="bg-amber-7"], [class*="bg-purple-6"], [class*="bg-blue-6"], [class*="bg-gradient"]),
+[data-theme="light"] .fixed .text-white:not(.always-dark, .always-dark *, button, button *, a[class*="bg-"], [class*="bg-violet-6"], [class*="bg-violet-500"], [class*="bg-indigo-6"], [class*="bg-indigo-500"], [class*="bg-rose-6"], [class*="bg-rose-500"], [class*="bg-emerald-6"], [class*="bg-emerald-500"], [class*="bg-cyan-6"], [class*="bg-cyan-500"], [class*="bg-red-6"], [class*="bg-red-500"], [class*="bg-amber-6"], [class*="bg-amber-7"], [class*="bg-purple-6"], [class*="bg-blue-6"], [class*="bg-gradient"]) {
   color: var(--text-primary) !important;
 }
 
-/* Light Theme: Comprehensive Dark Hex Backgrounds to Elevated Surface */
-[data-theme="light"] [class*="bg-[#090A12]"],
-[data-theme="light"] [class*="bg-[#090A14]"],
-[data-theme="light"] [class*="bg-[#0A0A13]"],
-[data-theme="light"] [class*="bg-[#0A0A14]"],
-[data-theme="light"] [class*="bg-[#0b0d19]"],
-[data-theme="light"] [class*="bg-[#0b0e21]"],
-[data-theme="light"] [class*="bg-[#0c0e1e]"],
-[data-theme="light"] [class*="bg-[#0c0e20]"],
-[data-theme="light"] [class*="bg-[#0d0f1f]"],
-[data-theme="light"] [class*="bg-[#0D111D]"],
-[data-theme="light"] [class*="bg-[#0e1026]"],
-[data-theme="light"] [class*="bg-[#0E131F]"],
-[data-theme="light"] [class*="bg-[#0F111E]"],
-[data-theme="light"] [class*="bg-[#0f1226]"],
-[data-theme="light"] [class*="bg-[#10121E]"],
-[data-theme="light"] [class*="bg-[#11132b]"],
-[data-theme="light"] [class*="bg-[#11142a]"],
-[data-theme="light"] [class*="bg-[#121320]"],
-[data-theme="light"] [class*="bg-[#121424]"],
-[data-theme="light"] [class*="bg-[#121429]"],
-[data-theme="light"] [class*="bg-[#12142d]"],
-[data-theme="light"] [class*="bg-[#12142e]"],
-[data-theme="light"] [class*="bg-[#12152e]"],
-[data-theme="light"] [class*="bg-[#13131F]"],
-[data-theme="light"] [class*="bg-[#141624]"],
-[data-theme="light"] [class*="bg-[#14172f]"],
-[data-theme="light"] [class*="bg-[#16172B]"],
-[data-theme="light"] [class*="bg-[#181928]"],
-[data-theme="light"] [class*="bg-[#181a38]"],
-[data-theme="light"] [class*="bg-[#1A1A2E]"],
-[data-theme="light"] [class*="bg-[#1f2033]"] {
-  background-color: var(--bg-elevated) !important;
+/* Light Theme: Comprehensive Dark Hex & Dark Slate Backgrounds to Card/Elevated Surface */
+[data-theme="light"] [class*="bg-[#090A12]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#090A14]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#0A0A13]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#0A0A14]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#0b0d19]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#0b0e21]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#0c0e1e]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#0c0e20]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#0d0f1f]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#0D111D]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#0E0F1A]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#0e1026]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#0E131F]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#0F111E]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#0f1226]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#101121]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#10121E]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#11132b]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#11142a]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#121320]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#121424]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#121429]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#12142d]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#12142e]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#12152e]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#13131F]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#141624]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#14172f]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#151627]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#16172B]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#181928]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#181932]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#181a38]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#1A1A2E]"]:not(.always-dark),
+[data-theme="light"] [class*="bg-[#1f2033]"]:not(.always-dark),
+[data-theme="light"] .bg-slate-900:not(.always-dark),
+[data-theme="light"] .bg-slate-950:not(.always-dark),
+[data-theme="light"] [class*="bg-slate-950/"]:not(.always-dark),
+[data-theme="light"] [class*="bg-slate-900/"]:not(.always-dark) {
+  background-color: var(--bg-card) !important;
   color: var(--text-primary) !important;
   border-color: var(--border-card) !important;
 }
 
-/* Light Theme: Dark semi-transparent black overlays inside cards mapped to elevated surface */
-[data-theme="light"] .card [class*="bg-black/"],
-[data-theme="light"] .glass-card [class*="bg-black/"] {
+/* Light Theme: Dark semi-transparent black overlays inside cards/modals mapped to elevated surface */
+[data-theme="light"] .card [class*="bg-black/"]:not(.always-dark),
+[data-theme="light"] .glass-card [class*="bg-black/"]:not(.always-dark),
+[data-theme="light"] .fixed [class*="bg-black/"]:not(.bg-black\/80, .bg-black\/75, .bg-black\/70, .bg-black\/60, .bg-black\/40, .always-dark) {
   background-color: var(--bg-elevated) !important;
   color: var(--text-primary) !important;
   border-color: var(--border-card) !important;
@@ -389,20 +413,49 @@ label, .label-caption {
 [data-theme="light"] .glass-card [class*="text-slate-100"],
 [data-theme="light"] .glass-card [class*="text-slate-200"],
 [data-theme="light"] .glass-card [class*="text-slate-300"],
-[data-theme="light"] main [class*="text-slate-100"]:not(button, button *, a[class*="bg-"], [class*="bg-violet"], [class*="bg-indigo"], [class*="bg-rose"], [class*="bg-emerald"], [class*="bg-cyan"], [class*="bg-red"], [class*="bg-amber"], [class*="bg-gradient"]),
-[data-theme="light"] main [class*="text-slate-200"]:not(button, button *, a[class*="bg-"], [class*="bg-violet"], [class*="bg-indigo"], [class*="bg-rose"], [class*="bg-emerald"], [class*="bg-cyan"], [class*="bg-red"], [class*="bg-amber"], [class*="bg-gradient"]),
-[data-theme="light"] main [class*="text-slate-300"]:not(button, button *, a[class*="bg-"], [class*="bg-violet"], [class*="bg-indigo"], [class*="bg-rose"], [class*="bg-emerald"], [class*="bg-cyan"], [class*="bg-red"], [class*="bg-amber"], [class*="bg-gradient"]) {
+[data-theme="light"] .fixed [class*="text-slate-100"]:not(.always-dark *, [class*="bg-violet-6"], [class*="bg-indigo-6"], [class*="bg-cyan-6"], [class*="bg-emerald-6"]),
+[data-theme="light"] .fixed [class*="text-slate-200"]:not(.always-dark *, [class*="bg-violet-6"], [class*="bg-indigo-6"], [class*="bg-cyan-6"], [class*="bg-emerald-6"]),
+[data-theme="light"] .fixed [class*="text-slate-300"]:not(.always-dark *, [class*="bg-violet-6"], [class*="bg-indigo-6"], [class*="bg-cyan-6"], [class*="bg-emerald-6"]),
+[data-theme="light"] main [class*="text-slate-100"]:not(.always-dark *, button[class*="bg-violet"], button[class*="bg-indigo"], button[class*="bg-rose"], button[class*="bg-emerald"], button[class*="bg-cyan"], button[class*="bg-red"], button[class*="bg-gradient"], a[class*="bg-gradient"]),
+[data-theme="light"] main [class*="text-slate-200"]:not(.always-dark *, button[class*="bg-violet"], button[class*="bg-indigo"], button[class*="bg-rose"], button[class*="bg-emerald"], button[class*="bg-cyan"], button[class*="bg-red"], button[class*="bg-gradient"], a[class*="bg-gradient"]),
+[data-theme="light"] main [class*="text-slate-300"]:not(.always-dark *, button[class*="bg-violet"], button[class*="bg-indigo"], button[class*="bg-rose"], button[class*="bg-emerald"], button[class*="bg-cyan"], button[class*="bg-red"], button[class*="bg-gradient"], a[class*="bg-gradient"]) {
   color: var(--text-secondary) !important;
 }
 [data-theme="light"] .card [class*="text-slate-400"],
 [data-theme="light"] .glass-card [class*="text-slate-400"],
-[data-theme="light"] main [class*="text-slate-400"]:not(button, button *, a[class*="bg-"], [class*="bg-violet"], [class*="bg-indigo"], [class*="bg-rose"], [class*="bg-emerald"], [class*="bg-cyan"], [class*="bg-red"], [class*="bg-amber"], [class*="bg-gradient"]) {
+[data-theme="light"] .fixed [class*="text-slate-400"],
+[data-theme="light"] main [class*="text-slate-400"]:not(.always-dark *, button[class*="bg-gradient"], a[class*="bg-gradient"]) {
   color: var(--text-muted) !important;
+}
+
+/* Light Theme: Ensure pastel accent text (200/300/400) inside light surfaces meets WCAG AA (>=4.5:1) */
+[data-theme="light"] :is(main, header, aside, .fixed) :is(.text-emerald-200, .text-emerald-300, .text-emerald-400):not(.always-dark *, [class*="bg-emerald-6"], [class*="bg-emerald-500 "]) {
+  color: #047857 !important;
+}
+[data-theme="light"] :is(main, header, aside, .fixed) :is(.text-cyan-200, .text-cyan-300, .text-cyan-400):not(.always-dark *, [class*="bg-cyan-6"], [class*="bg-cyan-500 "]) {
+  color: #0e7490 !important;
+}
+[data-theme="light"] :is(main, header, aside, .fixed) :is(.text-rose-200, .text-rose-300, .text-rose-400, .text-red-300, .text-red-400):not(.always-dark *, [class*="bg-rose-6"], [class*="bg-red-6"]) {
+  color: #be123c !important;
+}
+[data-theme="light"] :is(main, header, aside, .fixed) :is(.text-amber-200, .text-amber-300, .text-amber-400):not(.always-dark *, [class*="bg-amber-6"], [class*="bg-amber-7"]) {
+  color: #b45309 !important;
+}
+[data-theme="light"] :is(main, header, aside, .fixed) :is(.text-violet-200, .text-violet-300, .text-violet-400, .text-purple-200, .text-purple-300, .text-purple-400):not(.always-dark *, [class*="bg-violet-6"], [class*="bg-purple-6"]) {
+  color: #6d28d9 !important;
+}
+[data-theme="light"] :is(main, header, aside, .fixed) :is(.text-indigo-200, .text-indigo-300, .text-indigo-400):not(.always-dark *, [class*="bg-indigo-6"]) {
+  color: #4338ca !important;
+}
+[data-theme="light"] :is(main, header, aside, .fixed) :is(.text-blue-200, .text-blue-300, .text-blue-400):not(.always-dark *, [class*="bg-blue-6"]) {
+  color: #1d4ed8 !important;
 }
 
 /* Light Theme: Subtle White Borders Converted to Visible Slate Borders */
 [data-theme="light"] [class*="border-white/"],
-[data-theme="light"] [class*="border-white/["] {
+[data-theme="light"] [class*="border-white/["],
+[data-theme="light"] .border-slate-700\/80,
+[data-theme="light"] .border-slate-800 {
   border-color: var(--border-card) !important;
 }
 
@@ -410,13 +463,14 @@ label, .label-caption {
 [data-theme="light"] .card [class*="bg-white/0"],
 [data-theme="light"] .glass-card [class*="bg-white/0"],
 [data-theme="light"] .card [class*="bg-white/[0"],
-[data-theme="light"] .glass-card [class*="bg-white/[0"] {
+[data-theme="light"] .glass-card [class*="bg-white/[0"],
+[data-theme="light"] .fixed [class*="bg-white/[0"] {
   background-color: var(--bg-elevated) !important;
 }
 
 /* Light Theme: Prevent hover:text-white from turning text invisible on light backgrounds */
-[data-theme="light"] button[class*="hover:text-white"]:not([class*="bg-violet"], [class*="bg-indigo"], [class*="bg-rose"], [class*="bg-emerald"], [class*="bg-cyan"], [class*="bg-red"], [class*="bg-amber"]):hover,
-[data-theme="light"] a[class*="hover:text-white"]:not([class*="bg-violet"], [class*="bg-indigo"], [class*="bg-rose"], [class*="bg-emerald"], [class*="bg-cyan"], [class*="bg-red"], [class*="bg-amber"]):hover {
+[data-theme="light"] button[class*="hover:text-white"]:not([class*="bg-violet"], [class*="bg-indigo"], [class*="bg-rose"], [class*="bg-emerald"], [class*="bg-cyan"], [class*="bg-red"], [class*="bg-amber"], [class*="bg-gradient"]):hover,
+[data-theme="light"] a[class*="hover:text-white"]:not([class*="bg-violet"], [class*="bg-indigo"], [class*="bg-rose"], [class*="bg-emerald"], [class*="bg-cyan"], [class*="bg-red"], [class*="bg-amber"], [class*="bg-gradient"]):hover {
   color: var(--text-primary) !important;
 }
 
@@ -470,7 +524,11 @@ body {
 
 /* Nature Live Motion Background Wallpaper */
 [data-theme="nature"] body {
-  background: url('/images/nature_study_bg.jpg') no-repeat center center fixed;
+  background-color: var(--bg-base);
+  background-image: url('/images/nature_study_bg.jpg');
+  background-repeat: no-repeat;
+  background-position: center center;
+  background-attachment: fixed;
   background-size: 110% 110%;
   animation: naturePan 40s ease-in-out infinite alternate;
 }

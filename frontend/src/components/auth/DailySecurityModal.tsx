@@ -354,7 +354,7 @@ export function DailySecurityModal({ isOpen, onClose }: DailySecurityModalProps)
                 {showTargetHintPins ? (
                   <Eye className="w-3.5 h-3.5 text-violet-400" />
                 ) : (
-                  <EyeOff className="w-3.5 h-3.5 text-slate-500" />
+                  <EyeOff className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                 )}
                 <span>{showTargetHintPins ? 'Hints On' : 'Hints Off'}</span>
               </button>

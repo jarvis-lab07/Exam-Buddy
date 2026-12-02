@@ -162,10 +162,10 @@ export function BookmarkManager({
 
       {/* Bookmark Items List */}
       {bookmarks.length === 0 ? (
-        <div className="glass-card p-8 rounded-2xl border border-white/[0.08] text-center text-[#5A5875]">
-          <Bookmark className="w-6 h-6 mx-auto mb-2 opacity-50 text-amber-400" />
-          <p className="text-xs font-semibold">No bookmarks saved yet for this lecture.</p>
-          <p className="text-[11px] mt-1 opacity-70">
+        <div className="glass-card p-8 rounded-2xl border border-[var(--border-card)] text-center text-[var(--text-muted)]">
+          <Bookmark className="w-6 h-6 mx-auto mb-2 opacity-70 text-amber-600 dark:text-amber-400" />
+          <p className="text-xs font-semibold text-[var(--text-secondary)]">No bookmarks saved yet for this lecture.</p>
+          <p className="text-[11px] mt-1">
             Click the Bookmark button while watching to jump back to high-yield moments later!
           </p>
         </div>
@@ -177,23 +177,23 @@ export function BookmarkManager({
               <div
                 key={bm.id}
                 onClick={() => onSelectBookmark(bm.timestampSec)}
-                className="glass-card p-3.5 rounded-xl border border-white/[0.08] hover:border-amber-500/40 hover:bg-white/[0.04] transition-all cursor-pointer flex items-center justify-between gap-3 group"
+                className="glass-card p-3.5 rounded-xl border border-[var(--border-card)] hover:border-amber-500/40 hover:bg-[var(--bg-elevated)] transition-all cursor-pointer flex items-center justify-between gap-3 group"
               >
                 <div className="flex items-start gap-3 min-w-0">
-                  <div className="flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/30 font-mono text-xs font-bold shrink-0">
-                    <Play className="w-2.5 h-2.5 fill-amber-300" />
+                  <div className="flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-mono text-xs font-bold shrink-0">
+                    <Play className="w-2.5 h-2.5 fill-current" />
                     {bm.timestampFormatted}
                   </div>
 
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-xs font-bold text-white truncate">{bm.title}</span>
+                      <span className="text-xs font-bold text-[var(--text-primary)] truncate">{bm.title}</span>
                       <span className={cn("text-[9px] font-bold px-2 py-0.2 rounded-md border", badge.color)}>
                         {bm.type}
                       </span>
                     </div>
                     {bm.description && (
-                      <p className="text-[11px] text-[#9B99B5] mt-0.5 truncate">{bm.description}</p>
+                      <p className="text-[11px] text-[var(--text-secondary)] mt-0.5 truncate">{bm.description}</p>
                     )}
                   </div>
                 </div>
@@ -204,7 +204,7 @@ export function BookmarkManager({
                     e.stopPropagation();
                     onDeleteBookmark(bm.id);
                   }}
-                  className="p-1.5 rounded-lg text-[#5A5875] hover:text-rose-400 hover:bg-rose-500/10 transition-colors shrink-0"
+                  className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors shrink-0"
                   title="Delete bookmark"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
