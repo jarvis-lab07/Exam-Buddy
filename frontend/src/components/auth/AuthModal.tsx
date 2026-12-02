@@ -205,11 +205,17 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
         await refreshSession();
         onClose();
       } else {
-        // Sign Up with full Campus Cohort Metadata
-        const { error } = await supabase.auth.signUp({
+        // Sign Up with full Campus Cohort Metadata and callback redirect
+        const emailRedirectTo =
+          typeof window !== 'undefined'
+            ? `${window.location.origin}/auth/callback?next=${encodeURIComponent(window.location.pathname)}`
+            : undefined;
+
+        const { data, error } = await supabase.auth.signUp({
           email,
           password,
           options: {
+            emailRedirectTo,
             data: {
               full_name: fullName,
               college_name: activeCollege,
@@ -223,6 +229,20 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
           },
         });
         if (error) throw error;
+
+        // Supabase returns empty identities when the email is already registered (no email sent)
+        if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+          setError('An account with this email already exists. Please sign in or reset your password instead.');
+          return;
+        }
+
+        // If Confirm Email is disabled, an active session is returned immediately
+        if (data.session) {
+          await refreshSession();
+          onClose();
+          return;
+        }
+
         setMessage('🎉 Account & Campus Cohort registered! Please check your email to confirm registration.');
       }
     } catch (err: any) {
@@ -578,7 +598,9 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
             className="w-full py-2.5 bg-gradient-to-r from-violet-600 via-indigo-600 to-purple-600 hover:from-violet-500 hover:via-indigo-500 hover:to-purple-500 text-white rounded-xl text-xs font-bold shadow-lg shadow-violet-600/20 hover:shadow-violet-600/30 transition-all flex items-center justify-center gap-2 disabled:opacity-50 mt-4"
           >
             {loading ? (
-              <span className="animate-pulse">Registering Cohort...</span>
+              <span className="animate-pulse">
+                {mode === 'signin' ? 'Signing In...' : 'Registering Cohort...'}
+              </span>
             ) : mode === 'signin' ? (
               <>
                 <LogIn className="w-4 h-4" />
@@ -602,6 +624,7 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
                 onClick={() => {
                   setMode('signup');
                   setError(null);
+                  setMessage(null);
                 }}
                 className="text-violet-400 hover:text-violet-300 font-semibold underline underline-offset-2"
               >
@@ -615,6 +638,7 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
                 onClick={() => {
                   setMode('signin');
                   setError(null);
+                  setMessage(null);
                 }}
                 className="text-violet-400 hover:text-violet-300 font-semibold underline underline-offset-2"
               >
