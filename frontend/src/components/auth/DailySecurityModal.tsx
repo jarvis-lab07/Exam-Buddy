@@ -311,7 +311,7 @@ export function DailySecurityModal({ isOpen, onClose }: DailySecurityModalProps)
                 )}
               </div>
               <div className="text-[11px] text-[var(--text-muted)] font-mono">
-                {user?.email || 'student@campus.edu'}
+                {user?.email || ''}
               </div>
             </div>
           </div>

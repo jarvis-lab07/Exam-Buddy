@@ -43,8 +43,8 @@ const getTodayKey = (userId?: string) => {
 };
 
 const createDemoUser = (profileData: any): User => {
-  const email = profileData?.email || 'student@campus.edu';
-  const name = profileData?.name || profileData?.full_name || 'Student User';
+  const email = profileData?.email || '';
+  const name = profileData?.name || profileData?.full_name || 'Student';
   const provider = profileData?.provider || 'demo';
   const avatar = profileData?.avatar || null;
   
@@ -110,19 +110,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const loginWithGoogleDemo = (emailInput?: string, nameInput?: string) => {
-    const userEmail = emailInput || 'student@gmail.com';
-    const userName = nameInput || userEmail.split('@')[0];
+    const userEmail = emailInput || '';
+    const userName = nameInput || (userEmail ? userEmail.split('@')[0] : 'Student');
     const demoGoogleProfile = {
       email: userEmail,
-      full_name: `${userName} (Google Verified)`,
-      name: `${userName} (Google Verified)`,
+      full_name: userName,
+      name: userName,
       provider: 'google',
-      avatar: 'https://lh3.googleusercontent.com/a/default-user',
-      college: 'Campus Institute of Technology',
-      department: 'Computer Science & Engineering',
-      division: 'Div A',
-      currentYear: '3rd Year',
-      semester: 'Semester 5 (3rd Year)',
+      avatar: null,
+      college: '',
+      department: '',
+      division: '',
+      currentYear: '',
+      semester: '',
     };
     if (typeof window !== 'undefined') {
       localStorage.setItem('exambuddy_cohort_user', JSON.stringify(demoGoogleProfile));

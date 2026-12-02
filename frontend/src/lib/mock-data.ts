@@ -15,14 +15,15 @@ import { SYLLABUS_DEFAULT_SUBJECTS } from "./syllabus-defaults";
 import { DEFAULT_VIVA_DECKS, DEFAULT_VIVA_FLASHCARDS } from "./viva-faculty-data";
 
 export const GUEST_USER: UserProfile = {
-  name: "Guest Student",
+  name: "Guest",
   username: "@guest",
-  college: "Sign in to sync profile",
-  branch: "General",
-  department: "General",
-  year: "Student",
-  semester: "Guest Mode",
-  activeCohort: "Local Workspace",
+  college: "",
+  branch: "",
+  department: "",
+  year: "",
+  semester: "",
+  division: "",
+  activeCohort: "",
   streakDays: 0,
   longestStreakDays: 0,
   cloudStorageUsedGB: 0,
@@ -32,20 +33,21 @@ export const GUEST_USER: UserProfile = {
 };
 
 export const MOCK_USER: UserProfile = {
-  name: "Student User",
+  name: "",
   username: "@student",
-  college: "Campus Institute of Technology",
-  branch: "Computer Engineering",
-  department: "Department of Computer Engineering",
-  year: "3rd Year",
-  semester: "Semester 6",
-  activeCohort: "Campus • Computer Engineering",
-  streakDays: 7,
-  longestStreakDays: 14,
-  cloudStorageUsedGB: 3.4,
-  cloudStorageTotalGB: 10,
-  aiTokensUsed: 45000,
-  aiTokensTotal: 100000,
+  college: "",
+  branch: "",
+  department: "",
+  year: "",
+  semester: "",
+  division: "",
+  activeCohort: "",
+  streakDays: 0,
+  longestStreakDays: 0,
+  cloudStorageUsedGB: 0,
+  cloudStorageTotalGB: 15,
+  aiTokensUsed: 0,
+  aiTokensTotal: 1000000,
 };
 
 export const MOCK_STUDY_STATS: StudyStats = {

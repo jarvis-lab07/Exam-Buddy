@@ -100,7 +100,7 @@ export async function fetchCohortKnowledgePool(): Promise<SharedCohortResource[]
     {
       id: 'cohort-res-1',
       title: 'AVL Trees & Red-Black Rotations Proof Sheet',
-      uploadedBy: '@durgesh_cs',
+      uploadedBy: '@student_notes',
       collegeName: 'VJTI Mumbai',
       branch: 'Computer Engineering',
       year: '2nd Year',

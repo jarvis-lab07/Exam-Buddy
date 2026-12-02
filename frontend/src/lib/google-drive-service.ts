@@ -541,7 +541,7 @@ export async function getDriveStorageQuota(
 ): Promise<{ usageGB: number; limitGB: number; email?: string; displayName?: string } | null> {
   const token = accessToken || getStoredDriveAccessToken();
   if (!token || token.startsWith('simulated_drive_token_')) {
-    return { usageGB: 3.4, limitGB: 15.0, email: 'student@gmail.com', displayName: 'Student Drive' };
+    return null;
   }
 
   try {

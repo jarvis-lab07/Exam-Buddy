@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { UserProfile } from "@/types";
 import { useAuth } from "@/contexts/AuthContext";
+import { createClient } from "@/lib/supabase/client";
 import { isDriveConnectedInStorage } from "@/lib/google-drive-service";
 
 interface ProfileEditModalProps {
@@ -32,7 +33,7 @@ interface ProfileEditModalProps {
 
 export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditModalProps) {
   const [formData, setFormData] = useState<UserProfile>(user);
-  const { signOut, user: authUser } = useAuth();
+  const { signOut, user: authUser, isConfigured } = useAuth();
 
   useEffect(() => {
     setFormData(user);
@@ -40,14 +41,36 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     onSave(formData);
     try {
       localStorage.setItem("exam_buddy_user_profile", JSON.stringify(formData));
       localStorage.setItem("exambuddy_cohort_user", JSON.stringify(formData));
+      window.dispatchEvent(new Event("exambuddy-profile-updated"));
     } catch (e) {
       console.error(e);
+    }
+
+    if (isConfigured && authUser) {
+      try {
+        const supabase = createClient();
+        await supabase.auth.updateUser({
+          data: {
+            full_name: formData.name,
+            name: formData.name,
+            college: formData.college,
+            department: formData.branch || formData.department,
+            branch: formData.branch || formData.department,
+            division: formData.division,
+            currentYear: formData.year,
+            semester: formData.semester,
+            prnNumber: formData.prnNumber,
+          },
+        });
+      } catch (err) {
+        console.error("[Profile Supabase Sync Error]", err);
+      }
     }
     onClose();
   };
@@ -75,9 +98,11 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
             <div>
               <h3 className="text-base font-extrabold text-[var(--text-primary)] flex items-center gap-2">
                 {formData.name || "Student Profile"}
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-500 dark:text-emerald-400 border border-emerald-500/30">
-                  Verified Student
-                </span>
+                {authUser && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-500 dark:text-emerald-400 border border-emerald-500/30">
+                    Signed In
+                  </span>
+                )}
               </h3>
               <p className="text-xs text-[var(--text-muted)] mt-0.5 font-mono">
                 {formData.email || "No email set"}
@@ -100,7 +125,7 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
             <Flame className="w-4 h-4 text-amber-500 dark:text-amber-400" />
             <div>
               <div className="text-[10px] text-[var(--text-muted)] uppercase font-semibold">Study Streak</div>
-              <div className="font-bold text-amber-500 dark:text-amber-300">7 Days Active</div>
+              <div className="font-bold text-amber-500 dark:text-amber-300">{formData.streakDays || 0} Days Active</div>
             </div>
           </div>
 
@@ -117,7 +142,7 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
             <div>
               <div className="text-[10px] text-[var(--text-muted)] uppercase font-semibold">Cohort Pool</div>
               <div className="font-bold text-cyan-500 dark:text-cyan-300 truncate max-w-[110px]">
-                {formData.division || "Div A"} • {formData.year || "3rd Year"}
+                {[formData.division, formData.year].filter(Boolean).join(" • ") || "Not set"}
               </div>
             </div>
           </div>
@@ -172,6 +197,7 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
               <input
                 type="text"
                 required
+                placeholder="Enter your college or institute name"
                 value={formData.college || ""}
                 onChange={(e) => setFormData({ ...formData, college: e.target.value })}
                 className="w-full h-9 px-3 rounded-xl bg-[var(--input-bg)] border border-[var(--input-border)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-violet-500"
@@ -184,6 +210,7 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
                 <input
                   type="text"
                   required
+                  placeholder="e.g. Computer Engineering"
                   value={formData.branch || formData.department || ""}
                   onChange={(e) =>
                     setFormData({
@@ -201,7 +228,8 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
                 <input
                   type="text"
                   required
-                  value={formData.division || "Div A"}
+                  placeholder="e.g. Div A"
+                  value={formData.division || ""}
                   onChange={(e) => setFormData({ ...formData, division: e.target.value })}
                   className="w-full h-9 px-3 rounded-xl bg-[var(--input-bg)] border border-[var(--input-border)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-violet-500"
                 />
@@ -212,10 +240,12 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
               <div className="space-y-1">
                 <label className="font-semibold text-[var(--text-secondary)]">Current Year *</label>
                 <select
-                  value={formData.year || "2nd Year"}
+                  required
+                  value={formData.year || ""}
                   onChange={(e) => setFormData({ ...formData, year: e.target.value })}
                   className="w-full h-9 px-3 rounded-xl bg-[var(--input-bg)] border border-[var(--input-border)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-violet-500"
                 >
+                  <option value="" disabled>Select Year</option>
                   <option value="1st Year">1st Year</option>
                   <option value="2nd Year">2nd Year</option>
                   <option value="3rd Year">3rd Year</option>
@@ -226,10 +256,12 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
               <div className="space-y-1">
                 <label className="font-semibold text-[var(--text-secondary)]">Semester *</label>
                 <select
-                  value={formData.semester || "Semester 3 (2nd Year)"}
+                  required
+                  value={formData.semester || ""}
                   onChange={(e) => setFormData({ ...formData, semester: e.target.value })}
                   className="w-full h-9 px-3 rounded-xl bg-[var(--input-bg)] border border-[var(--input-border)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-violet-500"
                 >
+                  <option value="" disabled>Select Semester</option>
                   <option value="Semester 1 (1st Year)">Semester 1</option>
                   <option value="Semester 2 (1st Year)">Semester 2</option>
                   <option value="Semester 3 (2nd Year)">Semester 3</option>
@@ -245,7 +277,7 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
                 <label className="font-semibold text-[var(--text-secondary)]">College PRN / Roll No</label>
                 <input
                   type="text"
-                  placeholder="e.g. 2022032500012345"
+                  placeholder="Optional PRN or roll number"
                   value={formData.prnNumber || ""}
                   onChange={(e) => setFormData({ ...formData, prnNumber: e.target.value })}
                   className="w-full h-9 px-3 rounded-xl bg-[var(--input-bg)] border border-[var(--input-border)] text-xs text-[var(--text-primary)] font-mono focus:outline-none focus:border-violet-500"
