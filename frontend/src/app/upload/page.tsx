@@ -69,6 +69,10 @@ export default function UploadPage() {
       summary: item.summary || "Imported from personal Google Drive storage.",
       keyTopics: Array.isArray(item.keyTopics) ? item.keyTopics : ["Google Drive Sync", "Cloud Notes", "pgvector RAG"],
       extractedQuestions: Array.isArray(item.extractedQuestions) ? item.extractedQuestions : [],
+      fileUrl: item.fileUrl || item.driveUrl || undefined,
+      driveWebLink: item.driveWebLink || item.driveUrl || undefined,
+      rawText: item.rawText || undefined,
+      isShared: Boolean(item.isShared),
     };
 
     setDocuments((prev) => {

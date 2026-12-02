@@ -271,8 +271,8 @@ export async function fetchDocumentsFromCloud(): Promise<DocumentUploadItem[] | 
       id: d.id,
       title: d.file_name,
       subjectId: d.subject_id || '',
-      subjectName: d.unit_id || 'General Notes',
-      subjectCode: d.subject_id || 'DOC',
+      subjectName: d.subject_name || d.unit_id || 'General Notes',
+      subjectCode: d.subject_code || d.subject_id || 'DOC',
       subjectColor: '#3B82F6',
       fileType: (d.file_type as DocumentUploadItem['fileType']) || 'pdf',
       fileSize: d.file_size || '0 MB',
@@ -281,8 +281,14 @@ export async function fetchDocumentsFromCloud(): Promise<DocumentUploadItem[] | 
       uploadDate: d.uploaded_at ? new Date(d.uploaded_at).toLocaleDateString() : 'Recently',
       pages: 1,
       vectorCount: d.chunk_count || 0,
-      summary: d.file_url ? `Linked file: ${d.file_url}` : 'Uploaded study material.',
+      summary: d.summary || (d.file_url ? `Linked file: ${d.file_url}` : 'Uploaded study material.'),
       keyTopics: [],
+      fileUrl: d.file_url || undefined,
+      driveWebLink: d.drive_web_link || undefined,
+      rawText: d.raw_text || undefined,
+      isShared: Boolean(d.is_shared),
+      sharedAt: d.shared_at || undefined,
+      downloadCount: d.download_count || 0,
     }));
   } catch {
     return null;
@@ -303,10 +309,17 @@ export async function upsertDocumentToCloud(doc: DocumentUploadItem): Promise<bo
       subject_id: doc.subjectId || null,
       unit_id: doc.subjectName || null,
       file_name: doc.title,
+      file_url: doc.fileUrl || doc.driveWebLink || null,
+      drive_web_link: doc.driveWebLink || null,
       file_size: doc.fileSize,
       file_type: doc.fileType,
       category: doc.category,
       chunk_count: doc.vectorCount || 0,
+      subject_name: doc.subjectName || 'General Notes',
+      subject_code: doc.subjectCode || 'DOC',
+      summary: doc.summary || '',
+      raw_text: doc.rawText ? doc.rawText.slice(0, 50000) : null,
+      is_shared: Boolean(doc.isShared),
     });
     return !error;
   } catch {
@@ -567,6 +580,108 @@ export async function updateFlashcardReview(
   }).eq('id', cardId);
 }
 
+export function buildCohortKey(
+  college?: string,
+  branch?: string,
+  division?: string,
+  year?: string
+): string {
+  const norm = (v?: string) =>
+    (v || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '')
+      .trim();
+  const c = norm(college);
+  const b = norm(branch);
+  const d = norm((division || '').replace(/^\s*div(?:ision)?\s*/i, ''));
+  const y = norm(year);
+  if (!c || !b || !d || !y) return '';
+  return `${c}|${b}|${d}|${y}`;
+}
+
+export async function upsertProfileToCloud(profile: {
+  name?: string;
+  email?: string;
+  username?: string;
+  avatarUrl?: string;
+  avatar?: string;
+  college?: string;
+  branch?: string;
+  department?: string;
+  division?: string;
+  year?: string;
+  semester?: string;
+  dailyGoal?: number;
+}): Promise<boolean> {
+  if (!isSupabaseConfigured()) return false;
+
+  try {
+    const supabase = createClient();
+    const { data: userData } = await supabase.auth.getUser();
+    const user = userData.user;
+    if (!user) return false;
+
+    const branchVal = (profile.branch || profile.department || '').trim();
+    const collegeVal = (profile.college || '').trim();
+    const divVal = (profile.division || '').trim();
+    const yearVal = (profile.year || '').trim();
+    const cohortKey = buildCohortKey(collegeVal, branchVal, divVal, yearVal);
+    const handleVal =
+      profile.username ||
+      (user.email ? `@${user.email.split('@')[0]}` : `@student_${user.id.slice(0, 6)}`);
+
+    const { error } = await supabase.from('profiles').upsert(
+      {
+        id: user.id,
+        full_name: profile.name || user.user_metadata?.full_name || 'Student',
+        handle: handleVal,
+        avatar_url:
+          profile.avatarUrl ||
+          profile.avatar ||
+          user.user_metadata?.avatar_url ||
+          user.user_metadata?.picture ||
+          null,
+        college_name: collegeVal,
+        department: branchVal,
+        branch: branchVal,
+        division: divVal,
+        year_or_semester: yearVal,
+        semester: profile.semester || '',
+        cohort_key: cohortKey,
+        daily_goal_minutes: profile.dailyGoal || 60,
+        last_active_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+
+    if (error) {
+      console.warn('[Exam-Buddy] upsertProfileToCloud error:', error);
+      return false;
+    }
+
+    // Ensure campus_cohorts entry exists for this class/div/branch/college
+    if (cohortKey) {
+      try {
+        await supabase.from('campus_cohorts').upsert(
+          {
+            college_name: collegeVal,
+            department: branchVal,
+            degree: divVal,
+            year_or_semester: yearVal,
+          },
+          { onConflict: 'college_name,department,degree,year_or_semester' }
+        );
+      } catch {}
+    }
+
+    return true;
+  } catch (err) {
+    console.warn('[Exam-Buddy] upsertProfileToCloud exception:', err);
+    return false;
+  }
+}
+
 /**
  * Study Focus Logger
  */
@@ -582,6 +697,27 @@ export async function recordStudyLog(durationMinutes: number, sessionType: strin
     duration_minutes: durationMinutes,
     session_type: sessionType,
   });
+
+  // Also increment total_study_minutes on profiles for live leaderboard sync
+  try {
+    const { data: prof } = await supabase
+      .from('profiles')
+      .select('total_study_minutes, study_streak')
+      .eq('id', userData.user.id)
+      .maybeSingle();
+
+    const prevMins = Number(prof?.total_study_minutes || 0);
+    const prevStreak = Number(prof?.study_streak || 0);
+    await supabase
+      .from('profiles')
+      .update({
+        total_study_minutes: prevMins + Math.max(1, Math.round(durationMinutes)),
+        study_streak: Math.max(1, prevStreak),
+        last_active_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', userData.user.id);
+  } catch {}
 }
 
 /**
@@ -601,6 +737,56 @@ export async function syncGoogleUserToDatabase(user: any) {
     user.user_metadata?.picture ||
     null;
   const provider = user.app_metadata?.provider || 'google';
+  const defaultHandle = email ? `@${email.split('@')[0]}` : `@student_${String(user.id).slice(0, 6)}`;
+
+  let cloudProfile: any = null;
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = createClient();
+      const { data: existingProf } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', user.id)
+        .maybeSingle();
+
+      cloudProfile = existingProf;
+
+      const col = existingProf?.college_name || user.user_metadata?.college || user.user_metadata?.college_name || '';
+      const br = existingProf?.branch || existingProf?.department || user.user_metadata?.branch || user.user_metadata?.department || '';
+      const div = existingProf?.division || user.user_metadata?.division || '';
+      const yr = existingProf?.year_or_semester || user.user_metadata?.currentYear || user.user_metadata?.current_year || '';
+      const sem = existingProf?.semester || user.user_metadata?.semester || '';
+      const cohortKey = buildCohortKey(col, br, div, yr);
+
+      await supabase.from('profiles').upsert(
+        {
+          id: user.id,
+          full_name: existingProf?.full_name || fullName,
+          handle: existingProf?.handle || defaultHandle,
+          avatar_url: avatarUrl || existingProf?.avatar_url || null,
+          college_name: col,
+          department: br,
+          branch: br,
+          division: div,
+          year_or_semester: yr,
+          semester: sem,
+          cohort_key: cohortKey,
+          last_active_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'id' }
+      );
+
+      await supabase.from('user_logins').insert({
+        user_id: user.id,
+        email,
+        provider,
+        login_at: new Date().toISOString(),
+      });
+    } catch (err) {
+      console.error('[Exam-Buddy] Failed to sync Google user to database:', err);
+    }
+  }
 
   if (typeof window !== 'undefined') {
     const existing = localStorage.getItem('exambuddy_cohort_user');
@@ -613,43 +799,31 @@ export async function syncGoogleUserToDatabase(user: any) {
         }
       } catch {}
     }
-    localStorage.setItem(
-      'exambuddy_cohort_user',
-      JSON.stringify({
-        ...prev,
-        email,
-        name: fullName,
-        full_name: fullName,
-        avatar: avatarUrl,
-        provider,
-        lastLoginAt: new Date().toISOString(),
-      })
-    );
-  }
 
-  if (!isSupabaseConfigured()) return;
-
-  try {
-    const supabase = createClient();
-
-    await supabase.from('profiles').upsert(
-      {
-        id: user.id,
-        full_name: fullName,
-        avatar_url: avatarUrl,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'id' }
-    );
-
-    await supabase.from('user_logins').insert({
-      user_id: user.id,
+    const merged = {
+      ...prev,
+      id: user.id,
       email,
+      name: cloudProfile?.full_name || prev.name || fullName,
+      full_name: cloudProfile?.full_name || prev.full_name || fullName,
+      username: cloudProfile?.handle || prev.username || defaultHandle,
+      avatar: avatarUrl || cloudProfile?.avatar_url || prev.avatar,
+      avatarUrl: avatarUrl || cloudProfile?.avatar_url || prev.avatarUrl,
+      college: cloudProfile?.college_name || prev.college || user.user_metadata?.college || '',
+      branch: cloudProfile?.branch || prev.branch || user.user_metadata?.branch || user.user_metadata?.department || '',
+      department: cloudProfile?.department || cloudProfile?.branch || prev.department || user.user_metadata?.department || '',
+      division: cloudProfile?.division || prev.division || user.user_metadata?.division || '',
+      year: cloudProfile?.year_or_semester || prev.year || user.user_metadata?.currentYear || '',
+      semester: cloudProfile?.semester || prev.semester || user.user_metadata?.semester || '',
+      dailyGoal: cloudProfile?.daily_goal_minutes || prev.dailyGoal || 60,
+      streakDays: cloudProfile?.study_streak ?? prev.streakDays ?? 0,
       provider,
-      login_at: new Date().toISOString(),
-    });
-  } catch (err) {
-    console.error('[Exam-Buddy] Failed to sync Google user to database:', err);
+      lastLoginAt: new Date().toISOString(),
+    };
+
+    localStorage.setItem('exambuddy_cohort_user', JSON.stringify(merged));
+    localStorage.setItem('exam_buddy_user_profile', JSON.stringify(merged));
+    window.dispatchEvent(new Event('exambuddy-profile-updated'));
   }
 }
 

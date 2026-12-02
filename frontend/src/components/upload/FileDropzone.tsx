@@ -21,6 +21,7 @@ import { getUserSubjects, isCustomSyllabusOnly } from "@/lib/subject-service";
 import { DocumentUploadItem, DocumentCategory, Subject } from "@/types";
 import { uploadStudyDocumentToStorage } from "@/lib/storage-service";
 import { uploadToStudentGoogleDrive } from "@/lib/google-drive-service";
+import { shareDocumentWithCohort } from "@/lib/cohort-service";
 import { MockInterviewSetupModal } from "@/components/subjects/MockInterviewSetupModal";
 import { MockInterviewQuestionReviewModal } from "@/components/subjects/MockInterviewQuestionReviewModal";
 import { extractTextFromPdfFile } from "@/lib/pdf-extractor";
@@ -56,6 +57,7 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>("");
   const [selectedCategory, setSelectedCategory] = useState<DocumentCategory>("Mock Interview / Shortlist");
   const [storageMode, setStorageMode] = useState<StorageMode>("gdrive_byos");
+  const [shareWithCohort, setShareWithCohort] = useState<boolean>(false);
   const [stage, setStage] = useState<IngestionStage>("idle");
   const [progress, setProgress] = useState(0);
   const [currentFileName, setCurrentFileName] = useState("");
@@ -171,7 +173,8 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
     setProgress(25);
 
     try {
-      let gdriveResult = null;
+      let gdriveResult: any = null;
+      let storageResult: any = null;
 
       if (storageMode === "gdrive_byos") {
         // Upload directly to student's personal Google Drive folder
@@ -179,7 +182,7 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
         if (gdriveResult.driveUrl) setDriveUrl(gdriveResult.driveUrl);
       } else {
         // Upload to Supabase Storage Bucket
-        await uploadStudyDocumentToStorage(file, "current-user", selectedSubject.id);
+        storageResult = await uploadStudyDocumentToStorage(file, "current-user", selectedSubject.id);
       }
 
       // Stage 2: OCR & Text Extraction
@@ -260,7 +263,15 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
           ? `Uploaded to Google Drive (/Exam-Buddy-Notes/) & indexed into ${ingestData.totalChunks || 12} vector chunks.`
           : `Successfully stored in Supabase & indexed into ${ingestData.totalChunks || 12} vector chunks.`,
         keyTopics: [selectedSubject.name, selectedCategory, storageMode === "gdrive_byos" ? "Google Drive BYOS" : "Cloud Storage"],
+        fileUrl: storageResult?.publicUrl || gdriveResult?.driveUrl || undefined,
+        driveWebLink: gdriveResult?.driveUrl || undefined,
+        rawText: textContent ? textContent.slice(0, 50000) : undefined,
+        isShared: shareWithCohort,
       };
+
+      if (shareWithCohort) {
+        void shareDocumentWithCohort(newItem, true);
+      }
 
       onFileUploaded(newItem);
 
@@ -412,6 +423,29 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
             Supabase Cloud
           </button>
         </div>
+      </div>
+
+      {/* Share with Real Class Cohort & Friends Toggle */}
+      <div className="p-3.5 rounded-xl bg-violet-500/10 border border-violet-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h4 className="text-xs font-bold text-[var(--text-primary)]">
+            Share Upload with My Class Cohort &amp; Friends
+          </h4>
+          <p className="text-[11px] text-[var(--text-muted)]">
+            Automatically publishes this note to registered classmates matching your College, Branch, Division &amp; Year.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShareWithCohort((prev) => !prev)}
+          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 ${
+            shareWithCohort
+              ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/25"
+              : "bg-[var(--input-bg)] text-[var(--text-secondary)] border border-[var(--border-card)]"
+          }`}
+        >
+          {shareWithCohort ? "Sharing with Class: ON" : "Private (Click to Share)"}
+        </button>
       </div>
 
       {/* Viva Flashcards Ready Notification */}

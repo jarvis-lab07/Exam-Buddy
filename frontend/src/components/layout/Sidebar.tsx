@@ -27,6 +27,7 @@ import {
   Cloud,
   LogIn,
   User,
+  Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { GUEST_USER } from "@/lib/mock-data";
@@ -87,6 +88,13 @@ const navItems = [
     icon: Trophy,
     badge: "Timed Quiz",
     badgeClass: "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/25",
+  },
+  {
+    name: "Class & Friends",
+    href: "/cohort",
+    icon: Users,
+    badge: "LIVE",
+    badgeClass: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
   },
   {
     name: "AI Tutor Chat",
