@@ -767,7 +767,7 @@ function ChatContent() {
   return (
     <div className="w-full h-[calc(100dvh-6.5rem)] sm:h-[calc(100dvh-7.5rem)] lg:h-[calc(100dvh-8.5rem)] flex flex-col rounded-2xl border border-[var(--border-card)] bg-[var(--bg-base)] overflow-hidden shadow-2xl relative">
       {/* ── 1. Slim, Modern Sticky Top Toolbar ── */}
-      <header className="h-14 px-4 sm:px-6 border-b border-[var(--border-card)] bg-[var(--bg-surface)]/80 backdrop-blur-md flex items-center justify-between gap-3 shrink-0 z-20">
+      <header className="min-h-14 px-4 sm:px-6 py-2 border-b border-[var(--border-card)] bg-[var(--bg-surface)]/80 backdrop-blur-md flex items-center justify-between gap-2 shrink-0 z-20">
         {/* Left: Brand & Model Identifier */}
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 rounded-xl bg-violet-600/20 text-violet-400 border border-violet-500/30 flex items-center justify-center shadow-xs">
@@ -782,7 +782,7 @@ function ChatContent() {
         </div>
 
         {/* Center / Right: Clean Interactive Configuration Dropdowns */}
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 flex-nowrap shrink-0">
           {/* Scope Selector Pill */}
           <div className="relative">
             <button
@@ -877,7 +877,7 @@ function ChatContent() {
           <select
             value={selectedSubject}
             onChange={(e) => setSelectedSubject(e.target.value)}
-            className="h-8 px-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-card)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-violet-500/50 cursor-pointer hidden md:block"
+            className="h-8 px-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-card)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-violet-500/50 cursor-pointer hidden md:block whitespace-nowrap shrink-0 max-w-[150px]"
           >
             <option value="all">All Subjects</option>
             {subjects.map((s) => (
@@ -923,12 +923,12 @@ function ChatContent() {
       {/* ── 2. Comfortable, Expansive Chat Reading Canvas ── */}
       <div
         ref={scrollAreaRef}
-        className="flex-1 overflow-y-auto px-4 sm:px-6 py-6 pb-44 space-y-6"
+        className="flex-1 overflow-y-auto px-4 sm:px-6 py-6 pb-32 space-y-6"
       >
         <div className="max-w-3xl mx-auto space-y-6">
           {/* Welcome / Hero Starter State (Displayed before first query) */}
           {messages.length === 0 && (
-            <div className="py-10 text-center space-y-8 animate-in fade-in duration-300">
+            <div className="py-4 text-center space-y-6 animate-in fade-in duration-300">
               <div className="inline-flex p-3 rounded-2xl bg-gradient-to-br from-violet-600/30 to-indigo-600/30 border border-violet-500/30 shadow-lg shadow-violet-500/10">
                 <Bot className="w-8 h-8 text-violet-400" />
               </div>
