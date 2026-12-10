@@ -29,6 +29,7 @@ import {
   getStoredWorkspaces,
   getWorkspaceByVideoId,
   saveWorkspace,
+  syncLectureWorkspacesWithCloud,
   LectureWorkspaceData,
   TimestampBookmark,
   LectureNote,
@@ -60,6 +61,12 @@ export default function YouTubeStudyWorkspacePage() {
       console.error(e);
       setWorkspace(null);
     }
+
+    void syncLectureWorkspacesWithCloud().then((cloudList) => {
+      if (cloudList.length > 0) {
+        setWorkspace((prev) => prev || cloudList[0]);
+      }
+    });
   }, [user]);
 
   const handleOpenYouTubeUrl = async (urlToParse?: string) => {
@@ -363,7 +370,7 @@ export default function YouTubeStudyWorkspacePage() {
                   Syllabus Vector Indexing & Reference Materials
                 </h4>
                 <p className="text-[11px] text-[var(--text-muted)]">
-                  This YouTube lecture is indexed in Exam Buddy's RAG knowledge base. AI Tutor uses both the video context and your uploaded course docs.
+                  This YouTube lecture is indexed in Exam Buddy&apos;s RAG knowledge base. AI Tutor uses both the video context and your uploaded course docs.
                 </p>
               </div>
             </div>

@@ -45,6 +45,7 @@ function FlashcardsContent() {
   const searchParams = useSearchParams();
   const initialSubjectParam = searchParams.get("filterSubject") || "";
   const initialDeckParam = searchParams.get("filterDeck") || "";
+  const initialBattleParam = searchParams.get("battle") || "";
   const { user } = useAuth();
 
   const [allCards, setAllCards] = useState<Flashcard[]>([]);
@@ -62,7 +63,7 @@ function FlashcardsContent() {
 
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
-  const [isBattleModalOpen, setIsBattleModalOpen] = useState(false);
+  const [isBattleModalOpen, setIsBattleModalOpen] = useState(Boolean(initialBattleParam));
   const [isSetupModalOpen, setIsSetupModalOpen] = useState(false);
   const [sessionMasteredCount, setSessionMasteredCount] = useState(0);
   const [isSessionComplete, setIsSessionComplete] = useState(false);
@@ -701,6 +702,7 @@ function FlashcardsContent() {
       <PeerQuizBattleModal
         isOpen={isBattleModalOpen}
         onClose={() => setIsBattleModalOpen(false)}
+        initialBattleCode={initialBattleParam || undefined}
       />
 
       {/* Mock Interview 5 Subjects Setup Modal */}

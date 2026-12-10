@@ -29,16 +29,28 @@ import {
   getActiveProvider,
   getStoredApiKey,
   getStoredApiKeys,
+  hydrateEncryptedApiKeys,
   AI_PROVIDERS,
   getOllamaEndpoint,
   getOllamaModel,
   getSelectedModel,
   type AIProvider,
 } from "@/lib/ai-service";
+import { selectModelForFeature, getRoutingMode } from "@/lib/ai-gateway/feature-router";
+import { getModelRegistry } from "@/lib/ai-gateway/model-registry";
+import { logAIResponse } from "@/lib/ai-gateway/logger";
+import { MermaidDiagram } from "@/components/chat/MermaidDiagram";
 import { getUserSubjects, syncSubjectsWithCloud } from "@/lib/subject-service";
 import type { Subject } from "@/types";
 import { ApiKeyModal } from "@/components/ai/ApiKeyModal";
 import { retrieveRagContext, buildRagSystemPrompt, type ChatScope, type ExplanationLevel } from "@/lib/rag-service";
+import { useAuth } from "@/contexts/AuthContext";
+import { readScopedJson, writeScopedJson } from "@/lib/user-storage";
+import {
+  fetchChatHistoryFromCloud,
+  saveChatMessageToCloud,
+  clearChatHistoryInCloud,
+} from "@/lib/db-service";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -74,6 +86,11 @@ function renderMarkdown(text: string, onCopyCode?: (code: string) => void): Reac
         i++;
       }
       const rawCode = codeLines.join("\n");
+      if (lang.toLowerCase() === "mermaid") {
+        nodes.push(<MermaidDiagram key={`mermaid-${i}`} chart={rawCode} />);
+        i++;
+        continue;
+      }
       nodes.push(
         <div key={`code-${i}`} className="always-dark my-3.5 rounded-xl overflow-hidden border border-[var(--border-card)] bg-[#111322] dark:bg-[#0c0d18] shadow-sm">
           <div className="flex items-center justify-between px-3.5 py-1.5 bg-black/40 border-b border-white/[0.08] text-[11px] text-slate-300 font-mono">
@@ -326,7 +343,7 @@ function TypingCursor() {
 
 // ─── Scope & Level Labels ───────────────────────────────────────────────────
 
-const SCOPE_LABELS: Record<ChatScope, { label: string; desc: string; icon: any }> = {
+const SCOPE_LABELS: Record<ChatScope, { label: string; desc: string; icon: React.ComponentType<{ className?: string }> }> = {
   scope1_unit: { label: "Unit Focus", desc: "Deep drilldown on selected study module", icon: BookOpen },
   scope2_multi_unit: { label: "Multi-Unit", desc: "Cross-chapter midterm revision synthesis", icon: Layers },
   scope3_subject: { label: "Full Subject", desc: "Course syllabus exam strategist", icon: GraduationCap },
@@ -371,6 +388,7 @@ const HERO_STARTERS = [
 // ─── Chat Content ─────────────────────────────────────────────────────────────
 
 function ChatContent() {
+  const { user } = useAuth();
   const searchParams = useSearchParams();
   const subjectParam = searchParams.get("subject");
   const queryParam = searchParams.get("q");
@@ -405,18 +423,37 @@ function ChatContent() {
   }, []);
 
   useEffect(() => {
-    refreshKeyStatus();
+    void hydrateEncryptedApiKeys().then(() => {
+      refreshKeyStatus();
+    });
     setSubjects(getUserSubjects());
     void syncSubjectsWithCloud().then((synced) => setSubjects(synced));
+
+    const localHistory = readScopedJson<Message[]>("exam_buddy_chat_history", []);
+    if (Array.isArray(localHistory) && localHistory.length > 0) {
+      setMessages(localHistory.map((m) => ({ ...m, isStreaming: false })));
+    }
+    void fetchChatHistoryFromCloud().then((cloud) => {
+      if (cloud && cloud.length > 0) {
+        const mapped: Message[] = cloud.map((c) => ({
+          id: c.id,
+          role: c.role,
+          content: c.content,
+          model: c.model,
+          latencyMs: c.latencyMs,
+          ragSourcesCount: c.ragSourcesCount,
+          timestamp: c.timestamp,
+          isStreaming: false,
+        }));
+        setMessages(mapped);
+        writeScopedJson("exam_buddy_chat_history", mapped);
+      }
+    });
+
     const onUpdate = () => setSubjects(getUserSubjects());
     window.addEventListener("exam_buddy_subjects_updated", onUpdate);
     return () => window.removeEventListener("exam_buddy_subjects_updated", onUpdate);
-  }, [refreshKeyStatus]);
-
-  useEffect(() => {
-    if (queryParam) handleSendMessage(queryParam);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queryParam]);
+  }, [refreshKeyStatus, user]);
 
   const scrollToBottom = useCallback((smooth = true) => {
     if (scrollAreaRef.current) {
@@ -499,8 +536,34 @@ function ChatContent() {
         .slice(-6)
         .map((m) => ({ role: m.role as "user" | "assistant", content: m.content }));
 
-      const provider = getActiveProvider();
-      const apiKeys = getStoredApiKeys(provider);
+      let provider = getActiveProvider();
+      let model = getSelectedModel(provider);
+      let apiKeys = getStoredApiKeys(provider);
+
+      // Consult AI Gateway Feature Router when policy/auto mode is active
+      const routingMode = getRoutingMode();
+      if (routingMode !== "manual") {
+        const { primaryModelId, fallbackModelId } = selectModelForFeature("chat");
+        const registry = getModelRegistry();
+        const primaryMeta = registry.find((m) => m.id === primaryModelId);
+        const fallbackMeta = registry.find((m) => m.id === fallbackModelId);
+
+        const resolveCandidate = (meta?: { id: string; provider: string }) => {
+          if (!meta) return null;
+          const p = meta.provider as AIProvider;
+          const keys = p === "ollama" ? ["local"] : getStoredApiKeys(p);
+          return keys.length > 0 ? { p, m: meta.id, keys } : null;
+        };
+
+        if (apiKeys.length === 0 && provider !== "ollama") {
+          const routed = resolveCandidate(primaryMeta) || resolveCandidate(fallbackMeta);
+          if (routed) {
+            provider = routed.p;
+            model = routed.m;
+            apiKeys = routed.keys;
+          }
+        }
+      }
 
       const controller = new AbortController();
       abortRef.current = controller;
@@ -517,7 +580,7 @@ function ChatContent() {
           body: JSON.stringify({
             provider,
             apiKeys,
-            model: getSelectedModel(provider),
+            model,
             messages: [
               { role: "system", content: systemPrompt },
               ...history,
@@ -592,16 +655,36 @@ function ChatContent() {
       }
 
       const latencyMs = Date.now() - startTime;
-      const modelName = `${AI_PROVIDERS[activeProvider]?.name || activeProvider}`;
+      const modelName = `${AI_PROVIDERS[provider]?.name || provider}`;
       const trimmedFinalContent = fullContent.trim();
+
+      logAIResponse(
+        {
+          requestId: assistantId,
+          provider: provider === "anthropic" ? "gemini" : provider,
+          model,
+          text: trimmedFinalContent,
+          status: hasError || !trimmedFinalContent ? "error" : "success",
+          usage: {
+            promptTokens: Math.round((systemPrompt.length + text.length) / 4),
+            completionTokens: Math.round(trimmedFinalContent.length / 4),
+            totalTokens: Math.round((systemPrompt.length + text.length + trimmedFinalContent.length) / 4),
+          },
+          latencyMs,
+          retryCount: 0,
+          fallbackUsed: provider !== activeProvider,
+          timestamp: new Date().toISOString(),
+        },
+        "chat"
+      );
       const finalContent =
         trimmedFinalContent ||
         (hasError
           ? "⚠️ An error occurred while communicating with the AI service. Please check your network or try another provider."
           : "⚠️ No response was received from the AI provider. The model may be rate-limited or the API key quota exhausted. Please check your key in AI Manager or switch to Groq in the top header.");
 
-      setMessages((prev) =>
-        prev.map((m) =>
+      setMessages((prev) => {
+        const next = prev.map((m) =>
           m.id === assistantId
             ? {
                 ...m,
@@ -610,16 +693,46 @@ function ChatContent() {
                 isError: hasError || !trimmedFinalContent,
                 model: modelName,
                 latencyMs,
+                ragSourcesCount: ragMatches.length,
               }
             : m
-        )
-      );
+        );
+        writeScopedJson("exam_buddy_chat_history", next.slice(-60));
+        return next;
+      });
+
+      void saveChatMessageToCloud({
+        id: userMsg.id,
+        role: "user",
+        content: userMsg.content,
+        subjectId: selectedSubject !== "all" ? selectedSubject : undefined,
+        scope: activeScope,
+        timestamp: userMsg.timestamp,
+      });
+      if (!hasError && trimmedFinalContent) {
+        void saveChatMessageToCloud({
+          id: assistantId,
+          role: "assistant",
+          content: finalContent,
+          model: modelName,
+          latencyMs,
+          ragSourcesCount: ragMatches.length,
+          subjectId: selectedSubject !== "all" ? selectedSubject : undefined,
+          scope: activeScope,
+          timestamp: assistantPlaceholder.timestamp,
+        });
+      }
 
       setIsLoading(false);
       abortRef.current = null;
     },
     [input, isLoading, messages, activeScope, explanationLevel, selectedSubject, activeProvider]
   );
+
+  useEffect(() => {
+    if (queryParam) void handleSendMessage(queryParam);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queryParam]);
 
   const stopGeneration = () => {
     abortRef.current?.abort();
@@ -644,6 +757,8 @@ function ChatContent() {
 
   const clearChat = () => {
     setMessages([]);
+    writeScopedJson("exam_buddy_chat_history", []);
+    void clearChatHistoryInCloud();
   };
 
   const keyCount = typeof window !== "undefined" ? getStoredApiKeys(activeProvider).length : 0;

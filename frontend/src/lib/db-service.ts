@@ -852,3 +852,360 @@ export async function fetchUserLoginHistory() {
     return [];
   }
 }
+
+
+// ====================================================================
+// MISTAKE NOTEBOOK, QUIZZES, CHAT HISTORY & LECTURE WORKSPACE SYNC
+// ====================================================================
+
+export interface MistakeLogRecord {
+  id: string;
+  subjectCode: string;
+  topicName: string;
+  question: string;
+  userWrongAnswer: string;
+  correctAnswer: string;
+  explanation: string;
+  loggedAt: string;
+  reviewed: boolean;
+}
+
+export interface QuizHistoryRecord {
+  id: string;
+  subjectId?: string;
+  title: string;
+  score: number;
+  totalQuestions: number;
+  completedAt: string;
+}
+
+export interface ChatMessageRecord {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  model?: string;
+  latencyMs?: number;
+  ragSourcesCount?: number;
+  subjectId?: string;
+  scope?: string;
+  timestamp: string;
+}
+
+export async function fetchMistakesFromCloud(): Promise<MistakeLogRecord[] | null> {
+  if (!isSupabaseConfigured()) return null;
+  try {
+    const supabase = createClient();
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData.user) return null;
+
+    const { data, error } = await supabase
+      .from('mistake_notebook')
+      .select('*')
+      .eq('user_id', userData.user.id)
+      .order('created_at', { ascending: false });
+
+    if (error) return null;
+
+    return (data || []).map((row) => ({
+      id: String(row.id),
+      subjectCode: String(row.subject_code || row.subject_id || 'GEN'),
+      topicName: String(row.topic_name || 'Exam Review'),
+      question: String(row.question || ''),
+      userWrongAnswer: String(row.user_wrong_answer || ''),
+      correctAnswer: String(row.correct_answer || ''),
+      explanation: String(row.explanation || ''),
+      loggedAt: row.created_at ? new Date(row.created_at).toLocaleDateString() : 'Recently',
+      reviewed: Boolean(row.reviewed),
+    }));
+  } catch {
+    return null;
+  }
+}
+
+export async function upsertMistakesToCloud(
+  mistakes: Array<Omit<MistakeLogRecord, 'id' | 'loggedAt'> & { id?: string; subjectId?: string }>
+): Promise<boolean> {
+  if (!isSupabaseConfigured() || mistakes.length === 0) return false;
+  try {
+    const supabase = createClient();
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData.user) return false;
+
+    const rows = mistakes.map((m) => ({
+      ...(m.id && isUuid(m.id) ? { id: m.id } : {}),
+      user_id: userData.user!.id,
+      subject_id: m.subjectId || m.subjectCode || null,
+      subject_code: m.subjectCode || 'GEN',
+      topic_name: m.topicName || 'Exam Review',
+      question: m.question,
+      user_wrong_answer: m.userWrongAnswer,
+      correct_answer: m.correctAnswer,
+      explanation: m.explanation || '',
+      reviewed: Boolean(m.reviewed),
+    }));
+
+    const { error } = await supabase.from('mistake_notebook').insert(rows);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function toggleMistakeReviewedInCloud(id: string, reviewed: boolean): Promise<boolean> {
+  if (!isSupabaseConfigured() || !isUuid(id)) return false;
+  try {
+    const supabase = createClient();
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData.user) return false;
+
+    const { error } = await supabase
+      .from('mistake_notebook')
+      .update({ reviewed })
+      .eq('id', id)
+      .eq('user_id', userData.user.id);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchQuizzesFromCloud(): Promise<QuizHistoryRecord[] | null> {
+  if (!isSupabaseConfigured()) return null;
+  try {
+    const supabase = createClient();
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData.user) return null;
+
+    const { data, error } = await supabase
+      .from('quizzes')
+      .select('*')
+      .eq('user_id', userData.user.id)
+      .order('completed_at', { ascending: false });
+
+    if (error) return null;
+
+    return (data || []).map((row) => ({
+      id: String(row.id),
+      subjectId: row.subject_id || undefined,
+      title: String(row.title || 'Practice Quiz'),
+      score: Number(row.score || 0),
+      totalQuestions: Number(row.total_questions || 0),
+      completedAt: row.completed_at || new Date().toISOString(),
+    }));
+  } catch {
+    return null;
+  }
+}
+
+export async function recordQuizResultToCloud(quiz: {
+  subjectId?: string;
+  title: string;
+  score: number;
+  totalQuestions: number;
+}): Promise<boolean> {
+  if (!isSupabaseConfigured()) return false;
+  try {
+    const supabase = createClient();
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData.user) return false;
+
+    const { error } = await supabase.from('quizzes').insert({
+      user_id: userData.user.id,
+      subject_id: quiz.subjectId || null,
+      title: quiz.title,
+      score: Math.round(quiz.score),
+      total_questions: Math.max(1, Math.round(quiz.totalQuestions)),
+      completed_at: new Date().toISOString(),
+    });
+
+    if (error) return false;
+
+    // Recompute user's overall quiz accuracy for leaderboard sync
+    const { data: allQuizzes } = await supabase
+      .from('quizzes')
+      .select('score, total_questions')
+      .eq('user_id', userData.user.id);
+
+    if (Array.isArray(allQuizzes) && allQuizzes.length > 0) {
+      let totalScore = 0;
+      let totalMax = 0;
+      for (const q of allQuizzes) {
+        totalScore += Math.max(0, Number(q.score || 0));
+        totalMax += Math.max(1, Number(q.total_questions || 1));
+      }
+      const accuracy = Math.min(100, Math.round((totalScore / totalMax) * 100));
+      await supabase
+        .from('profiles')
+        .update({ quiz_accuracy: accuracy, updated_at: new Date().toISOString() })
+        .eq('id', userData.user.id);
+    }
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchChatHistoryFromCloud(): Promise<ChatMessageRecord[] | null> {
+  if (!isSupabaseConfigured()) return null;
+  try {
+    const supabase = createClient();
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData.user) return null;
+
+    const { data, error } = await supabase
+      .from('chat_messages')
+      .select('*')
+      .eq('user_id', userData.user.id)
+      .order('created_at', { ascending: true })
+      .limit(100);
+
+    if (error) return null;
+
+    return (data || []).map((row) => ({
+      id: String(row.id),
+      role: row.role === 'assistant' ? 'assistant' : 'user',
+      content: String(row.content || ''),
+      model: row.model || undefined,
+      latencyMs: typeof row.latency_ms === 'number' ? row.latency_ms : undefined,
+      ragSourcesCount: typeof row.rag_sources_count === 'number' ? row.rag_sources_count : undefined,
+      subjectId: row.subject_id || undefined,
+      scope: row.scope || undefined,
+      timestamp: row.created_at
+        ? new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        : '',
+    }));
+  } catch {
+    return null;
+  }
+}
+
+export async function saveChatMessageToCloud(msg: ChatMessageRecord): Promise<boolean> {
+  if (!isSupabaseConfigured()) return false;
+  try {
+    const supabase = createClient();
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData.user) return false;
+
+    const { error } = await supabase.from('chat_messages').upsert({
+      id: msg.id,
+      user_id: userData.user.id,
+      role: msg.role,
+      content: msg.content,
+      model: msg.model || null,
+      latency_ms: msg.latencyMs ?? null,
+      rag_sources_count: msg.ragSourcesCount ?? 0,
+      subject_id: msg.subjectId || null,
+      scope: msg.scope || 'scope1_unit',
+    });
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function clearChatHistoryInCloud(): Promise<boolean> {
+  if (!isSupabaseConfigured()) return false;
+  try {
+    const supabase = createClient();
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData.user) return false;
+
+    const { error } = await supabase
+      .from('chat_messages')
+      .delete()
+      .eq('user_id', userData.user.id);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export interface LectureWorkspaceCloudPayload {
+  id: string;
+  youtubeUrl: string;
+  videoId: string;
+  title: string;
+  thumbnailUrl: string;
+  durationSec: number;
+  lastWatchedTimestampSec: number;
+  completionPercent: number;
+  subjectName?: string;
+  topicTitle?: string;
+  unitTitle?: string;
+  bookmarks: unknown[];
+  notes: unknown[];
+  chatHistory: unknown[];
+  updatedAt: string;
+}
+
+export async function fetchLectureWorkspacesFromCloud(): Promise<LectureWorkspaceCloudPayload[] | null> {
+  if (!isSupabaseConfigured()) return null;
+  try {
+    const supabase = createClient();
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData.user) return null;
+
+    const { data, error } = await supabase
+      .from('lecture_workspaces')
+      .select('*')
+      .eq('user_id', userData.user.id)
+      .order('updated_at', { ascending: false });
+
+    if (error) return null;
+
+    return (data || []).map((row) => ({
+      id: String(row.id),
+      youtubeUrl: String(row.youtube_url),
+      videoId: String(row.video_id),
+      title: String(row.title),
+      thumbnailUrl: String(row.thumbnail_url || ''),
+      durationSec: Number(row.duration_sec || 3600),
+      lastWatchedTimestampSec: Number(row.last_watched_timestamp_sec || 0),
+      completionPercent: Number(row.completion_percent || 0),
+      subjectName: row.subject_name || undefined,
+      topicTitle: row.topic_title || undefined,
+      unitTitle: row.unit_title || undefined,
+      bookmarks: Array.isArray(row.bookmarks) ? row.bookmarks : [],
+      notes: Array.isArray(row.notes) ? row.notes : [],
+      chatHistory: Array.isArray(row.chat_history) ? row.chat_history : [],
+      updatedAt: row.updated_at || new Date().toISOString(),
+    }));
+  } catch {
+    return null;
+  }
+}
+
+export async function upsertLectureWorkspaceToCloud(ws: LectureWorkspaceCloudPayload): Promise<boolean> {
+  if (!isSupabaseConfigured()) return false;
+  try {
+    const supabase = createClient();
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData.user) return false;
+
+    const { error } = await supabase.from('lecture_workspaces').upsert(
+      {
+        id: `${userData.user.id}_${ws.videoId}`,
+        user_id: userData.user.id,
+        video_id: ws.videoId,
+        youtube_url: ws.youtubeUrl,
+        title: ws.title,
+        thumbnail_url: ws.thumbnailUrl,
+        duration_sec: ws.durationSec,
+        last_watched_timestamp_sec: ws.lastWatchedTimestampSec,
+        completion_percent: ws.completionPercent,
+        subject_name: ws.subjectName || null,
+        topic_title: ws.topicTitle || null,
+        unit_title: ws.unitTitle || null,
+        bookmarks: ws.bookmarks,
+        notes: ws.notes,
+        chat_history: ws.chatHistory,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id,video_id' }
+    );
+    return !error;
+  } catch {
+    return false;
+  }
+}

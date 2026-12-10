@@ -110,7 +110,7 @@ interface PomodoroTimerProps {
 }
 
 export function PomodoroTimer({ size = "full" }: PomodoroTimerProps) {
-  const initial = useMemo(loadStoredSession, []);
+  const initial = useMemo(() => loadStoredSession(), []);
   const [session, setSession] = useState<PomodoroSession>(initial);
   const [chimeEnabled, setChimeEnabled] = useState<boolean>(() => {
     try {

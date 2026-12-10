@@ -58,7 +58,7 @@ export interface ExtractedQuestionItem {
 export function formatAnswerForRevision(rawAnswer: string, question?: string): string {
   if (!rawAnswer || !rawAnswer.trim()) return "";
 
-  let text = rawAnswer
+  const text = rawAnswer
     // Fix OCR word split artifacts
     .replace(/Encr\s+yption/gi, "Encryption")
     .replace(/Diffie\s*-\s*Hellman/gi, "Diffie-Hellman")

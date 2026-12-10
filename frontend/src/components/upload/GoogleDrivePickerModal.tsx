@@ -82,28 +82,7 @@ export function GoogleDrivePickerModal({
     fileName: string;
   } | null>(null);
 
-  // Check stored connection on mount or modal open
-  useEffect(() => {
-    if (isOpen) {
-      const storedToken = getStoredDriveAccessToken();
-      const isConnected = isDriveConnectedInStorage();
-
-      if (storedToken && isConnected) {
-        setAccessToken(storedToken);
-        setConnectionState('connected');
-        loadFiles(storedToken);
-        getDriveStorageQuota(storedToken).then((q) => {
-          if (q) setDriveQuota(q);
-        });
-      } else {
-        setConnectionState('not_connected');
-        setFiles([]);
-        setSelectedFileIds([]);
-      }
-    }
-  }, [isOpen]);
-
-  const loadFiles = async (token: string, search?: string) => {
+  const loadFiles = React.useCallback(async (token: string, search?: string) => {
     setLoadingFiles(true);
     setErrorMsg(null);
 
@@ -118,7 +97,28 @@ export function GoogleDrivePickerModal({
       setFiles(res.files);
     }
     setLoadingFiles(false);
-  };
+  }, []);
+
+  // Check stored connection on mount or modal open
+  useEffect(() => {
+    if (isOpen) {
+      const storedToken = getStoredDriveAccessToken();
+      const isConnected = isDriveConnectedInStorage();
+
+      if (storedToken && isConnected) {
+        setAccessToken(storedToken);
+        setConnectionState('connected');
+        void loadFiles(storedToken);
+        getDriveStorageQuota(storedToken).then((q) => {
+          if (q) setDriveQuota(q);
+        });
+      } else {
+        setConnectionState('not_connected');
+        setFiles([]);
+        setSelectedFileIds([]);
+      }
+    }
+  }, [isOpen, loadFiles]);
 
   const handleUploadDirectToDrive = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

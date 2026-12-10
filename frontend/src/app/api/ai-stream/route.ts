@@ -147,7 +147,7 @@ async function streamGemini(
   }
 
   // Dynamic model discovery for keys (optional fast probe)
-  let discoveredModels: string[] = [];
+  const discoveredModels: string[] = [];
   for (const key of apiKeys) {
     try {
       const listRes = await fetch(

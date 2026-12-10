@@ -1,8 +1,15 @@
 'use client';
 
-import React, { useState } from 'react';
-import { X, Award, FileText, Printer, CheckCircle, Sparkles, BookOpen, Layers } from 'lucide-react';
-import { generateStructuredAnswer, generateUnitFormulaSheet } from '@/lib/exam-structurer';
+import React, { useState, useEffect, useCallback } from 'react';
+import { X, Award, FileText, Printer, CheckCircle, Sparkles, BookOpen, Layers, Loader2 } from 'lucide-react';
+import {
+  generateStructuredAnswer,
+  generateUnitFormulaSheet,
+  type StructuredAnswer,
+  type UnitFormulaSheet,
+} from '@/lib/exam-structurer';
+import { getActiveProvider, getStoredApiKeys, getSelectedModel, getOllamaEndpoint, getOllamaModel } from '@/lib/ai-service';
+import { retrieveRagContext } from '@/lib/rag-service';
 
 interface ExamAnswerStructurerModalProps {
   isOpen: boolean;
@@ -21,11 +28,70 @@ export function ExamAnswerStructurerModal({
 }: ExamAnswerStructurerModalProps) {
   const [activeTab, setActiveTab] = useState<'answer' | 'formula'>('answer');
   const [marks, setMarks] = useState<5 | 10>(10);
+  const [customTopic, setCustomTopic] = useState(topicTitle || 'Core Syllabus Topic');
+  const [loading, setLoading] = useState(false);
+  const [answer, setAnswer] = useState<StructuredAnswer>(() =>
+    generateStructuredAnswer(topicTitle || 'Core Syllabus Topic', 10)
+  );
+  const [formulaSheet, setFormulaSheet] = useState<UnitFormulaSheet>(() =>
+    generateUnitFormulaSheet(subjectTitle || 'Course', unitTitle || 'Unit 1', 1)
+  );
+
+  useEffect(() => {
+    if (isOpen) {
+      setCustomTopic(topicTitle || unitTitle || subjectTitle || 'Core Syllabus Topic');
+    }
+  }, [isOpen, topicTitle, unitTitle, subjectTitle]);
+
+  const generateContent = useCallback(
+    async (tab: 'answer' | 'formula', targetTopic: string, targetMarks: 5 | 10) => {
+      setLoading(true);
+      try {
+        const provider = getActiveProvider();
+        const ragMatches = await retrieveRagContext(`${subjectTitle} ${unitTitle} ${targetTopic}`, 'scope3_subject');
+        const ragContext = ragMatches.map((m) => m.content).join('\n\n');
+
+        const res = await fetch('/api/exam-tools', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: tab === 'answer' ? 'structured_answer' : 'formula_sheet',
+            subjectTitle,
+            unitTitle,
+            topicTitle: targetTopic,
+            marks: targetMarks,
+            ragContext,
+            provider,
+            apiKeys: getStoredApiKeys(provider),
+            model: getSelectedModel(provider),
+            ollamaEndpoint: getOllamaEndpoint(),
+            ollamaModel: getOllamaModel(),
+          }),
+        });
+        const data = await res.json();
+        if (tab === 'answer' && data.answer) {
+          setAnswer(data.answer);
+        } else if (tab === 'formula' && data.formulaSheet) {
+          setFormulaSheet(data.formulaSheet);
+        }
+      } catch {
+        if (tab === 'answer') setAnswer(generateStructuredAnswer(targetTopic, targetMarks));
+        else setFormulaSheet(generateUnitFormulaSheet(subjectTitle, unitTitle, 1));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [subjectTitle, unitTitle]
+  );
+
+  useEffect(() => {
+    if (isOpen) {
+      void generateContent(activeTab, customTopic, marks);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, activeTab, marks]);
 
   if (!isOpen) return null;
-
-  const answer = generateStructuredAnswer(topicTitle || 'AVL Tree Balancing & Rotations', marks);
-  const formulaSheet = generateUnitFormulaSheet(subjectTitle || 'Advanced Data Structures', unitTitle || 'Unit I: Balanced Trees', 1);
 
   const handlePrint = () => {
     if (typeof window !== 'undefined') {
@@ -36,7 +102,6 @@ export function ExamAnswerStructurerModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 overflow-y-auto">
       <div className="card w-full max-w-4xl max-h-[90vh] flex flex-col border border-[var(--border-card)] shadow-2xl overflow-hidden rounded-2xl">
-        {/* Header */}
         <div className="p-5 border-b border-[var(--border-card)] flex items-center justify-between bg-theme-surface">
           <div className="flex items-center gap-3">
             <div className="p-2.5 bg-indigo-500/15 text-indigo-400 rounded-xl border border-indigo-500/25">
@@ -44,7 +109,7 @@ export function ExamAnswerStructurerModal({
             </div>
             <div>
               <h3 className="text-lg font-bold text-theme-primary flex items-center gap-2">
-                University Exam Answer Structurer & Formula Sheet
+                University Exam Answer Structurer &amp; Formula Sheet
               </h3>
               <p className="text-xs text-theme-muted">
                 {subjectTitle} · {unitTitle}
@@ -69,8 +134,7 @@ export function ExamAnswerStructurerModal({
           </div>
         </div>
 
-        {/* Tab Toggle */}
-        <div className="px-5 py-3 border-b border-[var(--border-card)] bg-theme-base/50 flex items-center justify-between">
+        <div className="px-5 py-3 border-b border-[var(--border-card)] bg-theme-base/50 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <button
               onClick={() => setActiveTab('answer')}
@@ -118,11 +182,34 @@ export function ExamAnswerStructurerModal({
           )}
         </div>
 
-        {/* Content Body */}
+        {activeTab === 'answer' && (
+          <div className="px-6 pt-4 flex items-center gap-2">
+            <input
+              type="text"
+              value={customTopic}
+              onChange={(e) => setCustomTopic(e.target.value)}
+              placeholder="Enter exam question or topic..."
+              className="flex-1 h-9 px-3 rounded-xl bg-theme-input border border-[var(--border-card)] text-xs text-theme-primary focus:outline-none focus:border-indigo-500"
+            />
+            <button
+              onClick={() => void generateContent('answer', customTopic, marks)}
+              disabled={loading || !customTopic.trim()}
+              className="h-9 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Structure Answer</span>
+            </button>
+          </div>
+        )}
+
         <div className="p-6 overflow-y-auto space-y-6 text-sm">
-          {activeTab === 'answer' ? (
+          {loading ? (
+            <div className="py-12 text-center space-y-2 text-xs text-theme-muted">
+              <Loader2 className="w-6 h-6 animate-spin text-indigo-400 mx-auto" />
+              <p>Formatting {activeTab === 'answer' ? `${marks}-mark answer` : '1-page formula sheet'}...</p>
+            </div>
+          ) : activeTab === 'answer' ? (
             <div className="space-y-6 print:text-black">
-              {/* Answer Header */}
               <div className="p-4 rounded-xl bg-theme-input/50 border border-[var(--border-card)] space-y-2">
                 <div className="flex items-center justify-between">
                   <h4 className="font-bold text-base text-theme-primary">
@@ -135,7 +222,6 @@ export function ExamAnswerStructurerModal({
                 <p className="text-xs text-theme-muted italic">Format: Definition ➔ Core Architecture ➔ Step-by-Step ➔ Pros/Cons</p>
               </div>
 
-              {/* 1. Definition */}
               <div className="space-y-1.5">
                 <h5 className="font-bold text-xs uppercase tracking-wider text-indigo-400 flex items-center gap-1.5">
                   <CheckCircle className="w-3.5 h-3.5" /> 1. Standard Definition
@@ -145,7 +231,6 @@ export function ExamAnswerStructurerModal({
                 </p>
               </div>
 
-              {/* 2. Core Concepts */}
               <div className="space-y-2">
                 <h5 className="font-bold text-xs uppercase tracking-wider text-indigo-400 flex items-center gap-1.5">
                   <Layers className="w-3.5 h-3.5" /> 2. Key Structural Principles
@@ -160,7 +245,6 @@ export function ExamAnswerStructurerModal({
                 </div>
               </div>
 
-              {/* 3. Working Mechanism */}
               <div className="space-y-2">
                 <h5 className="font-bold text-xs uppercase tracking-wider text-indigo-400 flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5" /> 3. Step-by-Step Execution Sequence
@@ -174,7 +258,6 @@ export function ExamAnswerStructurerModal({
                 </div>
               </div>
 
-              {/* 4. Exam Tip */}
               <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-xs flex items-center gap-2">
                 <Award className="w-4 h-4 shrink-0 text-emerald-400" />
                 <span><strong>Academic Evaluator Tip:</strong> {answer.examTip}</span>
@@ -182,15 +265,13 @@ export function ExamAnswerStructurerModal({
             </div>
           ) : (
             <div className="space-y-6">
-              {/* Formula Sheet Header */}
               <div className="text-center pb-4 border-b border-[var(--border-card)] space-y-1">
                 <h4 className="text-xl font-extrabold text-theme-primary">{formulaSheet.subjectName}</h4>
-                <p className="text-xs text-theme-muted">{formulaSheet.unitTitle} — Quick Revision Formula & Theorem Sheet</p>
+                <p className="text-xs text-theme-muted">{formulaSheet.unitTitle} — Quick Revision Formula &amp; Theorem Sheet</p>
               </div>
 
-              {/* Definitions */}
               <div className="space-y-2">
-                <h5 className="font-bold text-xs uppercase tracking-wider text-indigo-400">Key Terms & Definitions</h5>
+                <h5 className="font-bold text-xs uppercase tracking-wider text-indigo-400">Key Terms &amp; Definitions</h5>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   {formulaSheet.keyDefinitions.map((def, idx) => (
                     <div key={idx} className="p-3 rounded-xl bg-theme-input/40 border border-[var(--border-card)] space-y-1">
@@ -201,7 +282,6 @@ export function ExamAnswerStructurerModal({
                 </div>
               </div>
 
-              {/* Formulas */}
               <div className="space-y-2">
                 <h5 className="font-bold text-xs uppercase tracking-wider text-amber-400">Core Mathematical Formulas</h5>
                 <div className="space-y-2">

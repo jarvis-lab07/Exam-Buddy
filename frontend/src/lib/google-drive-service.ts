@@ -4,6 +4,8 @@
  * secure server-side file listing, and automated RAG document ingestion.
  */
 
+import { getStoredApiKeys } from '@/lib/ai-service';
+
 export interface DriveItem {
   id: string;
   name: string;
@@ -334,6 +336,12 @@ export async function importGoogleDriveFile({
   }
 
   try {
+    const openAiKeys = getStoredApiKeys('openai');
+    const geminiKeys = getStoredApiKeys('gemini');
+    const embeddingApiKey =
+      openAiKeys.find((k) => k.startsWith('sk-')) ||
+      geminiKeys.find((k) => k.startsWith('AIza'));
+
     const res = await fetch('/api/drive/import', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -344,6 +352,7 @@ export async function importGoogleDriveFile({
         accessToken,
         subjectId,
         unitId,
+        apiKey: embeddingApiKey,
       }),
     });
 

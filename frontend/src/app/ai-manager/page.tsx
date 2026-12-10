@@ -32,6 +32,7 @@ import {
   setActiveProvider,
   getStoredApiKeys,
   getAllStoredKeys,
+  hydrateEncryptedApiKeys,
   getOllamaEndpoint,
   fetchOllamaModels,
   getSelectedModel,
@@ -120,7 +121,7 @@ export default function AiManagerPage() {
   };
 
   useEffect(() => {
-    loadData();
+    void hydrateEncryptedApiKeys().then(() => loadData());
   }, []);
 
   const handleSelectActiveProvider = (prov: AIProvider) => {
