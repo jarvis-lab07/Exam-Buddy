@@ -9,6 +9,7 @@ import {
   type UnitFormulaSheet,
 } from '@/lib/exam-structurer';
 import { getActiveProvider, getStoredApiKeys, getSelectedModel, getOllamaEndpoint, getOllamaModel } from '@/lib/ai-service';
+import { logAIResponse } from '@/lib/ai-gateway/logger';
 import { retrieveRagContext } from '@/lib/rag-service';
 
 interface ExamAnswerStructurerModalProps {
@@ -48,6 +49,8 @@ export function ExamAnswerStructurerModal({
       setLoading(true);
       try {
         const provider = getActiveProvider();
+        const selectedModel = getSelectedModel(provider);
+        const startedAt = Date.now();
         const ragMatches = await retrieveRagContext(`${subjectTitle} ${unitTitle} ${targetTopic}`, 'scope3_subject');
         const ragContext = ragMatches.map((m) => m.content).join('\n\n');
 
@@ -63,12 +66,26 @@ export function ExamAnswerStructurerModal({
             ragContext,
             provider,
             apiKeys: getStoredApiKeys(provider),
-            model: getSelectedModel(provider),
+            model: selectedModel,
             ollamaEndpoint: getOllamaEndpoint(),
             ollamaModel: getOllamaModel(),
           }),
         });
         const data = await res.json();
+        logAIResponse(
+          {
+            requestId: `structurer-${Date.now()}`,
+            provider: (provider === 'anthropic' ? 'gemini' : provider) as 'gemini' | 'groq' | 'openai' | 'ollama',
+            model: selectedModel,
+            text: JSON.stringify(data.answer || data.formulaSheet || {}),
+            status: res.ok ? 'success' : 'error',
+            latencyMs: Date.now() - startedAt,
+            retryCount: 0,
+            fallbackUsed: data.generatedBy === 'fallback',
+            timestamp: new Date().toISOString(),
+          },
+          'notes'
+        );
         if (tab === 'answer' && data.answer) {
           setAnswer(data.answer);
         } else if (tab === 'formula' && data.formulaSheet) {

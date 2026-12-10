@@ -6,6 +6,7 @@ import { getPyqAnalysisForSubject, type PyqTopicAnalysis, type MistakeLogEntry }
 import { readScopedJson, writeScopedJson } from '@/lib/user-storage';
 import { fetchMistakesFromCloud, toggleMistakeReviewedInCloud } from '@/lib/db-service';
 import { getActiveProvider, getStoredApiKeys, getSelectedModel, getOllamaEndpoint, getOllamaModel } from '@/lib/ai-service';
+import { logAIResponse } from '@/lib/ai-gateway/logger';
 import { retrieveRagContext } from '@/lib/rag-service';
 import type { DocumentUploadItem } from '@/types';
 
@@ -57,6 +58,8 @@ export function PyqFrequencyModal({
       const ragContext = pyqText || ragMatches.map((m) => m.content).join('\n\n');
 
       const provider = getActiveProvider();
+      const selectedModel = getSelectedModel(provider);
+      const startedAt = Date.now();
       const res = await fetch('/api/exam-tools', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -67,12 +70,26 @@ export function PyqFrequencyModal({
           ragContext,
           provider,
           apiKeys: getStoredApiKeys(provider),
-          model: getSelectedModel(provider),
+          model: selectedModel,
           ollamaEndpoint: getOllamaEndpoint(),
           ollamaModel: getOllamaModel(),
         }),
       });
       const data = await res.json();
+      logAIResponse(
+        {
+          requestId: `pyq-${Date.now()}`,
+          provider: (provider === 'anthropic' ? 'gemini' : provider) as 'gemini' | 'groq' | 'openai' | 'ollama',
+          model: selectedModel,
+          text: JSON.stringify(data.topics || []),
+          status: res.ok ? 'success' : 'error',
+          latencyMs: Date.now() - startedAt,
+          retryCount: 0,
+          fallbackUsed: data.generatedBy === 'fallback',
+          timestamp: new Date().toISOString(),
+        },
+        'notes'
+      );
       if (Array.isArray(data.topics)) {
         setPyqTopics(data.topics);
       } else {

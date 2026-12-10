@@ -467,7 +467,11 @@ function ChatContent() {
   }, []);
 
   useEffect(() => {
-    scrollToBottom();
+    if (messages.length > 0) {
+      scrollToBottom();
+    } else if (scrollAreaRef.current) {
+      scrollAreaRef.current.scrollTo({ top: 0, behavior: "auto" });
+    }
   }, [messages, isLoading, scrollToBottom]);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -767,22 +771,22 @@ function ChatContent() {
   return (
     <div className="w-full h-[calc(100dvh-6.5rem)] sm:h-[calc(100dvh-7.5rem)] lg:h-[calc(100dvh-8.5rem)] flex flex-col rounded-2xl border border-[var(--border-card)] bg-[var(--bg-base)] overflow-hidden shadow-2xl relative">
       {/* ── 1. Slim, Modern Sticky Top Toolbar ── */}
-      <header className="min-h-14 px-4 sm:px-6 py-2 border-b border-[var(--border-card)] bg-[var(--bg-surface)]/80 backdrop-blur-md flex items-center justify-between gap-2 shrink-0 z-20">
+      <header className="min-h-14 px-3 sm:px-5 py-2 border-b border-[var(--border-card)] bg-[var(--bg-surface)]/80 backdrop-blur-md flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 shrink-0 z-20">
         {/* Left: Brand & Model Identifier */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5 shrink-0">
           <div className="w-8 h-8 rounded-xl bg-violet-600/20 text-violet-400 border border-violet-500/30 flex items-center justify-center shadow-xs">
             <Sparkles className="w-4 h-4" />
           </div>
           <div className="flex items-center gap-2">
-            <h1 className="text-base sm:text-lg font-bold text-theme-primary tracking-tight">AI Tutor</h1>
-            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-600 dark:text-violet-400 border border-violet-500/25 hidden sm:inline-block">
+            <h1 className="text-base sm:text-lg font-bold text-theme-primary tracking-tight whitespace-nowrap">AI Tutor</h1>
+            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-600 dark:text-violet-400 border border-violet-500/25 hidden sm:inline-block whitespace-nowrap">
               RAG 4-Scope
             </span>
           </div>
         </div>
 
         {/* Center / Right: Clean Interactive Configuration Dropdowns */}
-        <div className="flex items-center gap-2 flex-nowrap shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap sm:flex-nowrap shrink-0">
           {/* Scope Selector Pill */}
           <div className="relative">
             <button
@@ -874,18 +878,21 @@ function ChatContent() {
           </div>
 
           {/* Subject Filter */}
-          <select
-            value={selectedSubject}
-            onChange={(e) => setSelectedSubject(e.target.value)}
-            className="h-8 px-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-card)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-violet-500/50 cursor-pointer hidden md:block whitespace-nowrap shrink-0 max-w-[150px]"
-          >
-            <option value="all">All Subjects</option>
-            {subjects.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.code}: {s.name || s.title}
-              </option>
-            ))}
-          </select>
+          <div className="relative hidden md:block shrink-0">
+            <select
+              value={selectedSubject}
+              onChange={(e) => setSelectedSubject(e.target.value)}
+              className="h-8 pl-2.5 pr-7 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-card)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-violet-500/50 cursor-pointer whitespace-nowrap appearance-none"
+            >
+              <option value="all">All Subjects</option>
+              {subjects.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.code}: {s.name || s.title}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="w-3 h-3 text-[var(--text-muted)] pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
+          </div>
 
           {/* Provider & Key Status */}
           <button

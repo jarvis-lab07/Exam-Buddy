@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { calculateExamScore, ExamSimulationSettings, ExamResultSummary } from '@/lib/exam-simulator';
 import { getActiveProvider, getStoredApiKeys, getSelectedModel, getOllamaEndpoint, getOllamaModel } from '@/lib/ai-service';
+import { logAIResponse } from '@/lib/ai-gateway/logger';
 import { readScopedJson, writeScopedJson } from '@/lib/user-storage';
 import { recordQuizResultToCloud, upsertMistakesToCloud, upsertFlashcardsToCloud } from '@/lib/db-service';
 import type { Flashcard } from '@/types';
@@ -89,9 +90,11 @@ export function CompetitiveExamSimulatorModal({
     setCurrentQuestion(0);
     setTimeRemaining(effectiveDurationMins * 60);
 
+    const startedAt = Date.now();
     try {
       const provider = getActiveProvider();
       const apiKeys = getStoredApiKeys(provider);
+      const selectedModel = getSelectedModel(provider);
       const res = await fetch('/api/generate-quiz', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -101,12 +104,26 @@ export function CompetitiveExamSimulatorModal({
           count: effectiveQuestionCount,
           provider,
           apiKeys,
-          model: getSelectedModel(provider),
+          model: selectedModel,
           ollamaEndpoint: getOllamaEndpoint(),
           ollamaModel: getOllamaModel(),
         }),
       });
       const data = await res.json();
+      logAIResponse(
+        {
+          requestId: `exam-${Date.now()}`,
+          provider: (data.provider || (provider === 'anthropic' ? 'gemini' : provider)) as 'gemini' | 'groq' | 'openai' | 'ollama',
+          model: data.model || selectedModel,
+          text: JSON.stringify(data.questions || []),
+          status: res.ok ? 'success' : 'error',
+          latencyMs: Date.now() - startedAt,
+          retryCount: 0,
+          fallbackUsed: data.generatedBy === 'fallback',
+          timestamp: new Date().toISOString(),
+        },
+        'quiz'
+      );
       const rawQs: Array<{
         question: string;
         options: string[];

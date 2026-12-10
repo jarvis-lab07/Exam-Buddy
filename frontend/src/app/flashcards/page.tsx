@@ -204,6 +204,8 @@ function FlashcardsContent() {
       return updated;
     });
     void upsertFlashcardsToCloud(newCards);
+    setAppMode("standard");
+    setSelectedDeckId("all");
     setCurrentIndex(0);
     setIsSessionComplete(false);
   };
@@ -250,7 +252,26 @@ function FlashcardsContent() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* AI Generate & Peer Battle Quick Triggers */}
+          <button
+            type="button"
+            onClick={() => setIsAiModalOpen(true)}
+            className="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-md shadow-violet-600/20 transition-all"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>AI Generate</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsBattleModalOpen(true)}
+            className="px-3 py-1.5 rounded-xl bg-rose-600/15 hover:bg-rose-600/25 text-rose-500 dark:text-rose-300 border border-rose-500/30 text-xs font-bold flex items-center gap-1.5 transition-all"
+          >
+            <Swords className="w-3.5 h-3.5" />
+            <span>Peer Battle</span>
+          </button>
+
           {/* Mode Switcher */}
           <div className="flex items-center bg-[var(--bg-elevated)] p-1 rounded-xl border border-[var(--border-card)]">
             <button
@@ -526,6 +547,23 @@ function FlashcardsContent() {
             All Cards ({allCards.length})
           </button>
 
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedDeckId("deck-mistakes");
+              setCurrentIndex(0);
+              setIsSessionComplete(false);
+            }}
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition-all ${
+              selectedDeckId === "deck-mistakes"
+                ? "bg-rose-600 text-white border border-rose-500/40"
+                : "bg-rose-500/15 text-rose-500 dark:text-rose-300 hover:bg-rose-500/25 border border-rose-500/30"
+            }`}
+          >
+            <Flame className="w-3.5 h-3.5" />
+            <span>Mistake Notebook ({allCards.filter((c) => c.deckType === "mistake-notebook").length})</span>
+          </button>
+
           {userSubjects.map((subj) => (
             <button
               key={subj.id}
@@ -629,33 +667,64 @@ function FlashcardsContent() {
       ) : activeDeckCards.length === 0 ? (
         <div className="glass-card p-12 rounded-2xl border border-[var(--border-card)] text-center space-y-5">
           <div className="p-4 rounded-2xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/25 w-fit mx-auto">
-            <UploadCloud className="w-8 h-8" />
+            {appMode === "standard" ? <Sparkles className="w-8 h-8 text-violet-400" /> : <UploadCloud className="w-8 h-8" />}
           </div>
 
           <div className="space-y-1.5 max-w-md mx-auto">
-            <h3 className="text-lg font-bold text-[var(--text-primary)]">No Mock Interview Questions Loaded Yet</h3>
+            <h3 className="text-lg font-bold text-[var(--text-primary)]">
+              {appMode === "standard"
+                ? selectedDeckId === "deck-mistakes"
+                  ? "Mistake Notebook is Empty"
+                  : "No Standard Flashcards Yet"
+                : "No Mock Interview Questions Loaded Yet"}
+            </h3>
             <p className="text-xs text-[var(--text-muted)]">
-              Upload your 5 subject shortlist files in the Upload Center, or paste your 10 questions directly. Each question will be structured into viva flashcards with keywords and examiner follow-up traps.
+              {appMode === "standard"
+                ? "Generate custom AI flashcards for any topic, or start a 1v1 Peer Quiz Battle with your classmates."
+                : "Upload your 5 subject shortlist files in the Upload Center, or paste your 10 questions directly. Each question will be structured into viva flashcards with keywords and examiner follow-up traps."}
             </p>
           </div>
 
-          <div className="flex items-center justify-center gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => setIsSetupModalOpen(true)}
-              className="px-4 py-2.5 rounded-xl bg-[var(--input-bg)] hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-semibold flex items-center gap-2 transition-colors border border-[var(--border-card)]"
-            >
-              <SlidersHorizontal className="w-4 h-4 text-cyan-400" />
-              <span>Configure My 5 Subjects</span>
-            </button>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            {appMode === "standard" ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsAiModalOpen(true)}
+                  className="px-5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold flex items-center gap-2 transition-all shadow-lg shadow-violet-600/25"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>Generate Flashcards with AI</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsBattleModalOpen(true)}
+                  className="px-4 py-2.5 rounded-xl bg-rose-600/15 hover:bg-rose-600/25 text-rose-500 dark:text-rose-300 border border-rose-500/30 text-xs font-bold flex items-center gap-2 transition-colors"
+                >
+                  <Swords className="w-4 h-4" />
+                  <span>Launch Peer Battle</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsSetupModalOpen(true)}
+                  className="px-4 py-2.5 rounded-xl bg-[var(--input-bg)] hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-semibold flex items-center gap-2 transition-colors border border-[var(--border-card)]"
+                >
+                  <SlidersHorizontal className="w-4 h-4 text-cyan-400" />
+                  <span>Configure My 5 Subjects</span>
+                </button>
 
-            <Link
-              href="/upload"
-              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white text-xs font-bold flex items-center gap-2 transition-all shadow-lg shadow-cyan-600/25"
-            >
-              <UploadCloud className="w-4 h-4" />
-              <span>Upload Shortlist Files</span>
-            </Link>
+                <Link
+                  href="/upload"
+                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white text-xs font-bold flex items-center gap-2 transition-all shadow-lg shadow-cyan-600/25"
+                >
+                  <UploadCloud className="w-4 h-4" />
+                  <span>Upload Shortlist Files</span>
+                </Link>
+              </>
+            )}
           </div>
         </div>
       ) : (
