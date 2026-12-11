@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { getStoredApiKeys } from "@/lib/ai-service";
-import { getUserSubjects, isCustomSyllabusOnly } from "@/lib/subject-service";
+import { getUserSubjects, syncSubjectsWithCloud, isCustomSyllabusOnly } from "@/lib/subject-service";
 import { DocumentUploadItem, DocumentCategory, Subject } from "@/types";
 import { uploadStudyDocumentToStorage } from "@/lib/storage-service";
 import { uploadToStudentGoogleDrive } from "@/lib/google-drive-service";
@@ -30,7 +30,7 @@ import { extractTextFromPdfFile, renderPdfPagesToImages } from "@/lib/pdf-extrac
 import {
   parseQuestionsFromRawText,
   generateVivaCardsForQuestions,
-  saveMockInterviewFlashcards,
+  saveMockInterviewFlashcardsAndSync,
 } from "@/lib/mock-interview-service";
 
 import { ESE_REGULAR_TIMETABLES, BRANCH_PRESET_TIMETABLES } from "@/components/cohorts/ClassroomExamSyncModal";
@@ -91,7 +91,7 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Load dynamic subjects
+  // Load dynamic subjects & sync from cloud
   useEffect(() => {
     const loadSubjects = () => {
       const list = getUserSubjects();
@@ -101,10 +101,16 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
       }
     };
     loadSubjects();
+    void syncSubjectsWithCloud().then((synced) => {
+      setSubjects(synced);
+      if (synced.length > 0) {
+        setSelectedSubjectId((prev) => (synced.some((s) => s.id === prev) ? prev : synced[0].id));
+      }
+    });
 
     window.addEventListener("exam_buddy_subjects_updated", loadSubjects);
     return () => window.removeEventListener("exam_buddy_subjects_updated", loadSubjects);
-  }, []);
+  }, [user]);
 
   const selectedSubject: Subject =
     subjects.find((s) => s.id === selectedSubjectId) ||
@@ -356,7 +362,7 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
 
     try {
       const cards = await generateVivaCardsForQuestions(selectedSubject, questions);
-      saveMockInterviewFlashcards(cards, true);
+      await saveMockInterviewFlashcardsAndSync(cards, true);
 
       const newItem: DocumentUploadItem = {
         id: `doc-mi-${Date.now()}`,

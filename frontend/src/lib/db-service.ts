@@ -449,6 +449,56 @@ export async function fetchFlashcardDecks(): Promise<FlashcardDeck[]> {
   }
 }
 
+function encodeFlashcardDeckUnitId(sample: Flashcard): string {
+  const isMock = Boolean(sample.isMockInterview || sample.deckType === 'mock-interview');
+  return `__eb_deck__:${JSON.stringify({
+    unitTitle: sample.unitTitle || '',
+    deckType: isMock ? 'mock-interview' : (sample.deckType || 'high-yield'),
+    isMockInterview: isMock,
+    subjectColor: sample.subjectColor || '#8B5CF6',
+  })}`;
+}
+
+function decodeFlashcardDeckUnitId(
+  raw?: string | null,
+  sampleExplanation?: string | null
+): {
+  unitTitle?: string;
+  deckType: Flashcard['deckType'];
+  isMockInterview: boolean;
+  subjectColor: string;
+} {
+  if (raw && raw.startsWith('__eb_deck__:')) {
+    try {
+      const parsed = JSON.parse(raw.slice('__eb_deck__:'.length));
+      const isMock = Boolean(parsed.isMockInterview || parsed.deckType === 'mock-interview');
+      return {
+        unitTitle: parsed.unitTitle || undefined,
+        deckType: isMock ? 'mock-interview' : (parsed.deckType || 'high-yield'),
+        isMockInterview: isMock,
+        subjectColor: parsed.subjectColor || '#8B5CF6',
+      };
+    } catch {}
+  }
+
+  const looksLikeMock =
+    raw === 'Mock Interview Shortlist' ||
+    Boolean(
+      sampleExplanation &&
+        (sampleExplanation.includes('Verified Faculty Answer') ||
+          sampleExplanation.includes('Examiner Keywords:') ||
+          sampleExplanation.includes('Follow-up trap:') ||
+          sampleExplanation.includes('Placement Shortlist'))
+    );
+
+  return {
+    unitTitle: raw || undefined,
+    deckType: looksLikeMock ? 'mock-interview' : 'high-yield',
+    isMockInterview: looksLikeMock,
+    subjectColor: looksLikeMock ? '#06B6D4' : '#8B5CF6',
+  };
+}
+
 export async function fetchFlashcardsFromCloud(): Promise<Flashcard[] | null> {
   if (!isSupabaseConfigured()) return null;
 
@@ -467,19 +517,25 @@ export async function fetchFlashcardsFromCloud(): Promise<Flashcard[] | null> {
     const cards: Flashcard[] = [];
     for (const deck of decks || []) {
       const deckCards: any[] = Array.isArray(deck.flashcards) ? deck.flashcards : [];
+      const firstExplanation = deckCards[0]?.explanation || null;
+      const deckMeta = decodeFlashcardDeckUnitId(deck.unit_id, firstExplanation);
+
       for (const fc of deckCards) {
+        const cardMeta = decodeFlashcardDeckUnitId(deck.unit_id, fc.explanation);
+        const isMock = deckMeta.isMockInterview || cardMeta.isMockInterview;
         cards.push({
           id: fc.id,
           subjectId: deck.subject_id || '',
           subjectName: deck.title || 'General',
           subjectCode: deck.tag || 'CARD',
-          subjectColor: '#8B5CF6',
-          unitTitle: deck.unit_id || undefined,
+          subjectColor: deckMeta.subjectColor,
+          unitTitle: deckMeta.unitTitle,
           question: fc.front,
           answer: fc.back,
           examTip: fc.explanation || undefined,
           difficulty: 'medium',
-          deckType: 'high-yield',
+          deckType: isMock ? 'mock-interview' : deckMeta.deckType,
+          isMockInterview: isMock,
           masteryStatus: (fc.repetition_level ?? 0) > 0 ? 'mastered' : 'new',
           reviewIntervalDays: fc.interval_days ?? 1,
         });
@@ -491,7 +547,10 @@ export async function fetchFlashcardsFromCloud(): Promise<Flashcard[] | null> {
   }
 }
 
-export async function upsertFlashcardsToCloud(cards: Flashcard[]): Promise<boolean> {
+export async function upsertFlashcardsToCloud(
+  cards: Flashcard[],
+  options?: { replaceDeckCards?: boolean }
+): Promise<boolean> {
   if (!isSupabaseConfigured() || cards.length === 0) return false;
 
   try {
@@ -499,42 +558,72 @@ export async function upsertFlashcardsToCloud(cards: Flashcard[]): Promise<boole
     const { data: userData } = await supabase.auth.getUser();
     if (!userData.user) return false;
 
-    // Group by subjectId/subjectName to ensure a deck exists
-    const bySubject = new Map<string, Flashcard[]>();
+    // Group by (subjectId, deckKind) so Mock Interview and Standard decks stay distinct
+    const byDeckGroup = new Map<string, Flashcard[]>();
     for (const c of cards) {
-      const key = c.subjectId || c.subjectName || 'general';
-      const arr = bySubject.get(key) || [];
+      const subjKey = c.subjectId || c.subjectName || 'general';
+      const isMock = Boolean(c.isMockInterview || c.deckType === 'mock-interview');
+      const deckKind = isMock ? 'mock-interview' : (c.deckType || 'high-yield');
+      const key = `${subjKey}::${deckKind}`;
+      const arr = byDeckGroup.get(key) || [];
       arr.push(c);
-      bySubject.set(key, arr);
+      byDeckGroup.set(key, arr);
     }
 
-    for (const [subjKey, group] of bySubject.entries()) {
+    for (const [, group] of byDeckGroup.entries()) {
       const sample = group[0];
-      const { data: existingDeck } = await supabase
-        .from('flashcard_decks')
-        .select('id')
-        .eq('user_id', userData.user.id)
-        .eq('subject_id', subjKey)
-        .maybeSingle();
+      const subjKey = sample.subjectId || sample.subjectName || 'general';
+      const isMockGroup = Boolean(sample.isMockInterview || sample.deckType === 'mock-interview');
+      const targetDeckType = isMockGroup ? 'mock-interview' : (sample.deckType || 'high-yield');
 
-      let deckId = existingDeck?.id;
+      const { data: existingDecks } = await supabase
+        .from('flashcard_decks')
+        .select('id, unit_id')
+        .eq('user_id', userData.user.id)
+        .eq('subject_id', subjKey);
+
+      const matchedDeck = (existingDecks || []).find((d) => {
+        const decoded = decodeFlashcardDeckUnitId(d.unit_id);
+        return decoded.isMockInterview === isMockGroup && decoded.deckType === targetDeckType;
+      });
+
+      let deckId = matchedDeck?.id;
+      const encodedUnitId = encodeFlashcardDeckUnitId(sample);
+
       if (!deckId) {
-        const { data: newDeck } = await supabase
+        const { data: newDeck, error: deckErr } = await supabase
           .from('flashcard_decks')
           .insert({
             user_id: userData.user.id,
             subject_id: subjKey,
-            unit_id: sample.unitTitle || null,
+            unit_id: encodedUnitId,
             title: sample.subjectName || 'Study Deck',
             card_count: group.length,
             tag: sample.subjectCode || 'STUDY',
           })
           .select('id')
           .single();
+        if (deckErr) {
+          console.warn('[Exam-Buddy] Failed to create flashcard deck in cloud:', deckErr);
+        }
         deckId = newDeck?.id;
+      } else {
+        await supabase
+          .from('flashcard_decks')
+          .update({
+            unit_id: encodedUnitId,
+            title: sample.subjectName || 'Study Deck',
+            tag: sample.subjectCode || 'STUDY',
+            ...(options?.replaceDeckCards ? { card_count: group.length } : {}),
+          })
+          .eq('id', deckId);
       }
 
       if (!deckId) continue;
+
+      if (options?.replaceDeckCards) {
+        await supabase.from('flashcards').delete().eq('deck_id', deckId);
+      }
 
       for (const c of group) {
         if (isUuid(c.id)) {
@@ -560,6 +649,43 @@ export async function upsertFlashcardsToCloud(cards: Flashcard[]): Promise<boole
       }
     }
     return true;
+  } catch (err) {
+    console.warn('[Exam-Buddy] upsertFlashcardsToCloud exception:', err);
+    return false;
+  }
+}
+
+export async function deleteFlashcardsForSubjectFromCloud(
+  subjectId: string,
+  mockOnly: boolean = false
+): Promise<boolean> {
+  if (!isSupabaseConfigured() || !subjectId) return false;
+
+  try {
+    const supabase = createClient();
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData.user) return false;
+
+    const { data: decks, error } = await supabase
+      .from('flashcard_decks')
+      .select('id, unit_id')
+      .eq('user_id', userData.user.id)
+      .eq('subject_id', subjectId);
+
+    if (error || !decks) return false;
+
+    const idsToDelete = decks
+      .filter((d) => (!mockOnly ? true : decodeFlashcardDeckUnitId(d.unit_id).isMockInterview))
+      .map((d) => d.id);
+
+    if (idsToDelete.length === 0) return true;
+
+    const { error: delErr } = await supabase
+      .from('flashcard_decks')
+      .delete()
+      .in('id', idsToDelete);
+
+    return !delErr;
   } catch {
     return false;
   }
