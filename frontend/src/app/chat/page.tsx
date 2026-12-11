@@ -408,10 +408,10 @@ function ChatContent() {
   const [hasApiKey, setHasApiKey] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Dropdown states for compact header controls
+  // Dropdown & Full Screen states
   const [isScopeOpen, setIsScopeOpen] = useState(false);
   const [isLevelOpen, setIsLevelOpen] = useState(false);
-  const [isWideMode, setIsWideMode] = useState(true);
+  const [isFullScreen, setIsFullScreen] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
@@ -457,6 +457,39 @@ function ChatContent() {
     window.addEventListener("exam_buddy_subjects_updated", onUpdate);
     return () => window.removeEventListener("exam_buddy_subjects_updated", onUpdate);
   }, [refreshKeyStatus, user]);
+
+  // Notify AppShell when AI Chat enters/exits full-screen mode & handle Escape key
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent("exambuddy-chat-fullscreen", { detail: { active: isFullScreen } })
+    );
+    return () => {
+      window.dispatchEvent(
+        new CustomEvent("exambuddy-chat-fullscreen", { detail: { active: false } })
+      );
+    };
+  }, [isFullScreen]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (isKeyModalOpen) {
+        setIsKeyModalOpen(false);
+        return;
+      }
+      if (isScopeOpen || isLevelOpen) {
+        setIsScopeOpen(false);
+        setIsLevelOpen(false);
+        return;
+      }
+      if (isFullScreen) {
+        e.preventDefault();
+        setIsFullScreen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isFullScreen, isKeyModalOpen, isScopeOpen, isLevelOpen]);
 
   const scrollToBottom = useCallback((smooth = true) => {
     if (scrollAreaRef.current) {
@@ -776,10 +809,16 @@ function ChatContent() {
       ? `${selectedSubjectObj.code}: ${selectedSubjectObj.name || selectedSubjectObj.title}`
       : selectedSubjectObj.name || selectedSubjectObj.title || "Selected Subject"
     : "All Subjects";
-  const contentWidthClass = isWideMode ? "max-w-5xl" : "max-w-3xl";
+  const contentWidthClass = isFullScreen ? "max-w-6xl" : "max-w-5xl";
 
   return (
-    <div className="w-full h-[calc(100dvh-4.75rem)] sm:h-[calc(100dvh-5.5rem)] flex flex-col rounded-2xl border border-[var(--border-card)] bg-[var(--bg-base)] overflow-hidden shadow-2xl relative">
+    <div
+      className={
+        isFullScreen
+          ? "fixed inset-0 z-[60] w-screen h-dvh flex flex-col bg-[var(--bg-base)] overflow-hidden"
+          : "w-full h-[calc(100dvh-4.75rem)] sm:h-[calc(100dvh-5.5rem)] flex flex-col rounded-2xl border border-[var(--border-card)] bg-[var(--bg-base)] overflow-hidden shadow-2xl relative"
+      }
+    >
       {/* ── 1. Slim, Modern Sticky Top Toolbar ── */}
       <header className="min-h-14 px-3 sm:px-5 py-2 border-b border-[var(--border-card)] bg-[var(--bg-surface)]/80 backdrop-blur-md flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 shrink-0 z-20">
         {/* Left: Brand & Model Identifier */}
@@ -924,14 +963,28 @@ function ChatContent() {
             )}
           </button>
 
-          {/* Wide / Compact Reading Toggle */}
+          {/* Full Screen Reading Mode Toggle */}
           <button
             type="button"
-            onClick={() => setIsWideMode((v) => !v)}
-            title={isWideMode ? "Switch to compact reading column" : "Expand reading width"}
-            className="hidden md:flex h-8 w-8 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--border-card)] border border-[var(--border-card)] text-[var(--text-muted)] hover:text-[var(--text-primary)] items-center justify-center transition-colors"
+            onClick={() => setIsFullScreen((v) => !v)}
+            title={isFullScreen ? "Exit Full Screen (Esc)" : "Open AI Tutor in Full Screen"}
+            className={`h-8 px-2.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-all ${
+              isFullScreen
+                ? "bg-violet-600 hover:bg-violet-500 border-violet-500 text-white shadow-md shadow-violet-600/25"
+                : "bg-[var(--bg-elevated)] hover:bg-[var(--border-card)] border-[var(--border-card)] text-[var(--text-primary)]"
+            }`}
           >
-            {isWideMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+            {isFullScreen ? (
+              <>
+                <Minimize2 className="w-3.5 h-3.5" />
+                <span>Exit (Esc)</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="w-3.5 h-3.5 text-violet-400" />
+                <span className="hidden sm:inline">Full Screen</span>
+              </>
+            )}
           </button>
 
           {/* Clear Chat */}
@@ -1204,7 +1257,11 @@ function ChatContent() {
 
           {/* Micro Footer Legend */}
           <div className="flex items-center justify-between px-2 text-[10px] text-[var(--text-muted)]">
-            <span>Enter to send • Shift+Enter for new line</span>
+            <span>
+              {isFullScreen
+                ? "Press Esc to exit full screen • Enter to send • Shift+Enter for new line"
+                : "Enter to send • Shift+Enter for new line"}
+            </span>
             <span className="flex items-center gap-1">
               <Cpu className="w-3 h-3 text-violet-500 dark:text-violet-400" />
               <span>{AI_PROVIDERS[activeProvider]?.name || "Google Gemini"}</span>

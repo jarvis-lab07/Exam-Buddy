@@ -20,6 +20,18 @@ export function AppShell({ children }: AppShellProps) {
   const [sidebarState, setSidebarState] = useState<SidebarState>("open");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [dockExpanded, setDockExpanded] = useState<boolean>(false);
+  const [isChatFullscreen, setIsChatFullscreen] = useState<boolean>(false);
+
+  useEffect(() => {
+    const onFullscreenChange = (e: Event) => {
+      const detail = (e as CustomEvent<{ active?: boolean }>).detail;
+      setIsChatFullscreen(Boolean(detail?.active));
+    };
+    window.addEventListener("exambuddy-chat-fullscreen", onFullscreenChange);
+    return () => window.removeEventListener("exambuddy-chat-fullscreen", onFullscreenChange);
+  }, []);
+
+  const isFullScreenActive = isFullCanvasRoute && isChatFullscreen;
 
   useEffect(() => {
     try {
@@ -66,32 +78,37 @@ export function AppShell({ children }: AppShellProps) {
     <div className="relative min-h-screen text-theme-primary selection:bg-violet-500/30 selection:text-violet-100">
       <div className="ambient-glow" />
 
-      <Sidebar
-        state={sidebarState}
-        onToggle={toggleFromSidebar}
-        isMobileOpen={mobileOpen}
-        onCloseMobile={() => setMobileOpen(false)}
-      />
+      <div className={cn(isFullScreenActive && "hidden")}>
+        <Sidebar
+          state={sidebarState}
+          onToggle={toggleFromSidebar}
+          isMobileOpen={mobileOpen}
+          onCloseMobile={() => setMobileOpen(false)}
+        />
+      </div>
 
       <div
         className={cn(
-          "flex flex-col min-h-screen relative z-10 transition-[padding] duration-300 ease-in-out",
-          sidebarState === "open" && "lg:pl-64",
-          sidebarState === "icon" && "lg:pl-16",
-          sidebarState === "hidden" && "lg:pl-0"
+          "flex flex-col min-h-screen transition-[padding] duration-300 ease-in-out",
+          !isFullScreenActive && "relative z-10",
+          !isFullScreenActive && sidebarState === "open" && "lg:pl-64",
+          !isFullScreenActive && sidebarState === "icon" && "lg:pl-16",
+          !isFullScreenActive && sidebarState === "hidden" && "lg:pl-0"
         )}
       >
-        <Header
-          onToggleSidebar={toggleFromHeader}
-          onToggleFocusDock={toggleFocusDock}
-          focusDockExpanded={dockExpanded}
-        />
+        <div className={cn(isFullScreenActive && "hidden")}>
+          <Header
+            onToggleSidebar={toggleFromHeader}
+            onToggleFocusDock={toggleFocusDock}
+            focusDockExpanded={dockExpanded}
+          />
+        </div>
 
         <div className="flex flex-1 w-full">
           <main
             className={cn(
               "flex-1 max-w-none w-full transition-all duration-300 ease-in-out",
-              isFullCanvasRoute ? "p-2 sm:p-3 lg:p-4" : "p-4 sm:p-6 lg:p-8"
+              isFullScreenActive ? "p-0" : isFullCanvasRoute ? "p-2 sm:p-3 lg:p-4" : "p-4 sm:p-6 lg:p-8"
             )}
           >
             {children}
