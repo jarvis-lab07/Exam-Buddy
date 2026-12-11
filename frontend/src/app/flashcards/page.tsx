@@ -69,6 +69,20 @@ function FlashcardsContent() {
   const [sessionMasteredCount, setSessionMasteredCount] = useState(0);
   const [isSessionComplete, setIsSessionComplete] = useState(false);
 
+  useEffect(() => {
+    if (initialBattleParam) {
+      setIsBattleModalOpen(true);
+    }
+  }, [initialBattleParam]);
+
+  useEffect(() => {
+    if (initialDeckParam) {
+      setAppMode("standard");
+      setSelectedDeckId(initialDeckParam);
+      setCurrentIndex(0);
+    }
+  }, [initialDeckParam]);
+
   // Load dynamic subjects & sync from cloud
   useEffect(() => {
     const loadSubjects = () => {

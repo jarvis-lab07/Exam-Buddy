@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   MessageCircle,
   Send,
@@ -12,6 +13,7 @@ import {
   FileText,
   Users,
   BookOpen,
+  Swords,
   X,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
@@ -471,6 +473,15 @@ export function FriendChatPanel({
                             <Sparkles className="w-3 h-3" />
                             View in Shared Notes Pool
                           </button>
+                        )}
+                        {m.messageType === 'study_invite' && m.sharedDocId?.startsWith('battle:') && (
+                          <Link
+                            href={`/flashcards?battle=${encodeURIComponent(m.sharedDocId.slice('battle:'.length))}`}
+                            className="mt-2 px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-rose-600 hover:from-amber-400 hover:to-rose-500 text-white text-[11px] font-bold inline-flex items-center gap-1.5 shadow-sm"
+                          >
+                            <Swords className="w-3.5 h-3.5" />
+                            Join Peer Battle Now
+                          </Link>
                         )}
                       </div>
                       <div className="flex items-center gap-1 mt-1 px-1 text-[10px] text-[var(--text-muted)]">
