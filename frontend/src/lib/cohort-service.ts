@@ -991,3 +991,154 @@ export async function fetchUnreadMessageCounts(): Promise<Record<string, number>
     return {};
   }
 }
+
+export interface CohortDirectoryItem {
+  cohortKey: string;
+  college: string;
+  branch: string;
+  division: string;
+  year: string;
+  semester?: string;
+  studentCount: number;
+  sampleStudents: string[];
+}
+
+/**
+ * Fetches distinct existing classes (College + Branch + Division + Year) registered in public.profiles
+ * so students can 1-click join their exact class cohort without spelling mismatches.
+ */
+export async function fetchExistingCohortDirectory(): Promise<{
+  cohorts: CohortDirectoryItem[];
+  colleges: string[];
+  departments: string[];
+}> {
+  if (!isSupabaseConfigured()) return { cohorts: [], colleges: [], departments: [] };
+
+  try {
+    const supabase = createClient();
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('full_name, college_name, branch, department, division, year_or_semester, semester, cohort_key')
+      .limit(200);
+
+    if (error || !data) return { cohorts: [], colleges: [], departments: [] };
+
+    const cohortMap = new Map<string, CohortDirectoryItem>();
+    const collegeSet = new Set<string>();
+    const deptSet = new Set<string>();
+
+    for (const row of data) {
+      const college = (row.college_name || '').trim();
+      const branch = (row.branch || row.department || '').trim();
+      const division = (row.division || '').trim();
+      const year = (row.year_or_semester || '').trim();
+      const semester = row.semester ? String(row.semester) : '';
+
+      if (college) collegeSet.add(college);
+      if (branch) deptSet.add(branch);
+
+      const key = row.cohort_key || buildCohortKey(college, branch, division, year);
+      if (!key || !college || !branch || !division || !year) continue;
+
+      const existing = cohortMap.get(key);
+      if (existing) {
+        existing.studentCount += 1;
+        if (row.full_name && existing.sampleStudents.length < 3) {
+          existing.sampleStudents.push(row.full_name);
+        }
+      } else {
+        cohortMap.set(key, {
+          cohortKey: key,
+          college,
+          branch,
+          division,
+          year,
+          semester: semester || undefined,
+          studentCount: 1,
+          sampleStudents: row.full_name ? [row.full_name] : [],
+        });
+      }
+    }
+
+    const cohorts = Array.from(cohortMap.values()).sort((a, b) => b.studentCount - a.studentCount);
+    return {
+      cohorts,
+      colleges: Array.from(collegeSet).sort(),
+      departments: Array.from(deptSet).sort(),
+    };
+  } catch {
+    return { cohorts: [], colleges: [], departments: [] };
+  }
+}
+
+/**
+ * Previews registered classmates matching a given cohortKey (excluding current user).
+ */
+export async function fetchClassmatesByCohortKey(
+  cohortKey: string
+): Promise<RegisteredStudentProfile[]> {
+  if (!cohortKey || !isSupabaseConfigured()) return [];
+  const currentUserId = await getAuthenticatedUserId();
+  if (!currentUserId) return [];
+
+  try {
+    const supabase = createClient();
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('cohort_key', cohortKey)
+      .neq('id', currentUserId)
+      .limit(30);
+
+    if (error || !data) return [];
+    return data.map(mapProfileRow);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Automatically connects the current student with classmates sharing the exact same cohort_key.
+ * Uses server RPC if available for instant accepted connections, with client friend-request fallback.
+ */
+export async function autoConnectSameClassmates(cohortKey: string): Promise<{
+  connectedCount: number;
+  pendingCount: number;
+  classmates: RegisteredStudentProfile[];
+}> {
+  if (!cohortKey || !isSupabaseConfigured()) {
+    return { connectedCount: 0, pendingCount: 0, classmates: [] };
+  }
+
+  const classmates = await fetchClassmatesByCohortKey(cohortKey);
+  if (classmates.length === 0) {
+    return { connectedCount: 0, pendingCount: 0, classmates: [] };
+  }
+
+  // Try optional RPC first (instant accepted friend connection for verified same-cohort classmates)
+  try {
+    const supabase = createClient();
+    const { data: rpcCount, error: rpcErr } = await supabase.rpc('connect_same_class_friends');
+    if (!rpcErr && typeof rpcCount === 'number') {
+      return {
+        connectedCount: rpcCount,
+        pendingCount: 0,
+        classmates,
+      };
+    }
+  } catch {}
+
+  // Fallback: send/auto-accept friend requests directly using existing RLS-safe helper
+  let sentOrAccepted = 0;
+  for (const mate of classmates) {
+    const res = await sendFriendRequest(mate.id);
+    if (res.success) sentOrAccepted += 1;
+  }
+
+  const { friends } = await fetchFriendConnections();
+  const acceptedIds = new Set(friends.map((f) => f.student.id));
+  const connectedCount = classmates.filter((m) => acceptedIds.has(m.id)).length;
+  const pendingCount = Math.max(0, sentOrAccepted - connectedCount);
+
+  return { connectedCount, pendingCount, classmates };
+}

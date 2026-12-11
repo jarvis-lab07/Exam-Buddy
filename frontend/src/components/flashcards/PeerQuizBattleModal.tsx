@@ -160,15 +160,18 @@ export function PeerQuizBattleModal({ isOpen, onClose, initialBattleCode }: Peer
   // Refs to prevent stale closures in Realtime callbacks
   const channelRef = useRef<RealtimeChannel | null>(null);
   const roleRef = useRef(role);
-  roleRef.current = role;
   const userIdRef = useRef(user?.id || 'local');
-  userIdRef.current = user?.id || 'local';
   const roundNumberRef = useRef(roundNumber);
-  roundNumberRef.current = roundNumber;
   const stageRef = useRef(stage);
-  stageRef.current = stage;
   const recordedOutcomeRoundRef = useRef<number>(0);
   const autoJoinedCodeRef = useRef<string>('');
+
+  useEffect(() => {
+    roleRef.current = role;
+    userIdRef.current = user?.id || 'local';
+    roundNumberRef.current = roundNumber;
+    stageRef.current = stage;
+  }, [role, user?.id, roundNumber, stage]);
 
   // Load user subjects & accepted friends whenever modal opens
   useEffect(() => {
