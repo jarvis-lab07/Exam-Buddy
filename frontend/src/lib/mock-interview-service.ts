@@ -2,9 +2,17 @@ import { Flashcard, Subject } from "@/types";
 import { executeAISearch } from "@/lib/ai-service";
 import { FACULTY_DATA_BY_SUBJECT } from "./viva-faculty-data";
 import { getUserSubjects } from "./subject-service";
-import { getScopedKey } from "./user-storage";
+import { getScopedKey, readScopedJson, writeScopedJson } from "./user-storage";
+import { upsertFlashcardsToCloud, deleteFlashcardsForSubjectFromCloud } from "./db-service";
 
 const FLASHCARDS_STORAGE_KEY = "exam_buddy_flashcards";
+
+function createFlashcardId(fallbackPrefix: string): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${fallbackPrefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
 
 export interface SubjectMasteryStat {
   subjectId: string;
@@ -166,8 +174,8 @@ export function parseQuestionsAndAnswersFromRawText(text: string): ExtractedQues
   }
 
   // 3. Strategy A: Universal Row Splitter anchored by sequential integers (1..30)
-  // Matches "1 What is X...", "2 Explain Y...", "10 What is Z..."
-  const rowRegex = /(?:^|\n|\s)\b([1-9]|[1-2][0-9]|30)\b\s+([A-Z][\s\S]*?)(?=(?:^|\n|\s)\b(?:[1-9]|[1-2][0-9]|30)\b\s+[A-Z]|$)/g;
+  // Matches "1 What is X...", "1. What is X...", "2) Explain Y...", "Q3: What is Z..."
+  const rowRegex = /(?:^|\n|\s)(?:Q(?:uestion)?\s*)?([1-9]|[1-2][0-9]|30)\b[.):]?\s+([A-Z][\s\S]*?)(?=(?:^|\n|\s)(?:Q(?:uestion)?\s*)?(?:[1-9]|[1-2][0-9]|30)\b[.):]?\s+[A-Z]|$)/g;
   const matches: ExtractedQuestionItem[] = [];
   let m;
 
@@ -283,7 +291,7 @@ export async function generateVivaCardsForQuestions(
 
     if (!q || isCorruptedQuestion(q)) continue;
 
-    const cardId = `viva-${subject.id}-q${i + 1}-${Date.now()}`;
+    const cardId = createFlashcardId(`viva-${subject.id}-q${i + 1}`);
     const keywords = extractKeyTerms(q);
     const rawAnswer = teacherAnswer && teacherAnswer.length > 10
       ? teacherAnswer
@@ -357,8 +365,9 @@ function generateFollowUpTrap(question: string, mainTopic: string): string {
 }
 
 /**
- * Saves generated mock interview flashcards into localStorage,
- * replacing previous cards for the same subject's mock interview questions if desired.
+ * Saves generated mock interview flashcards into user-scoped localStorage,
+ * replacing previous mock-interview cards for the same subject if desired,
+ * and triggers cloud sync.
  */
 export function saveMockInterviewFlashcards(
   newCards: Flashcard[],
@@ -367,26 +376,59 @@ export function saveMockInterviewFlashcards(
   if (typeof window === "undefined") return newCards;
 
   try {
-    const existingRaw = localStorage.getItem(FLASHCARDS_STORAGE_KEY);
-    const existing: Flashcard[] = existingRaw ? JSON.parse(existingRaw) : [];
+    const existing = readScopedJson<Flashcard[]>(FLASHCARDS_STORAGE_KEY, []);
 
     let updated: Flashcard[];
     if (replaceSubjectCards && newCards.length > 0) {
       const targetSubjectId = newCards[0].subjectId;
       // Remove previous mock-interview cards for this subject
       const filtered = existing.filter(
-        (c) => !(c.isMockInterview && c.subjectId === targetSubjectId)
+        (c) => !((c.isMockInterview || c.deckType === "mock-interview") && c.subjectId === targetSubjectId)
       );
       updated = [...newCards, ...filtered];
     } else {
       updated = [...newCards, ...existing];
     }
 
-    localStorage.setItem(FLASHCARDS_STORAGE_KEY, JSON.stringify(updated));
+    writeScopedJson(FLASHCARDS_STORAGE_KEY, updated);
     window.dispatchEvent(new Event("exam_buddy_flashcards_updated"));
+    if (newCards.length > 0) {
+      void upsertFlashcardsToCloud(newCards, { replaceDeckCards: replaceSubjectCards });
+    }
     return updated;
   } catch (e) {
     console.error("Failed to save mock interview cards:", e);
+    return newCards;
+  }
+}
+
+export async function saveMockInterviewFlashcardsAndSync(
+  newCards: Flashcard[],
+  replaceSubjectCards: boolean = true
+): Promise<Flashcard[]> {
+  if (typeof window === "undefined") return newCards;
+
+  try {
+    const existing = readScopedJson<Flashcard[]>(FLASHCARDS_STORAGE_KEY, []);
+    let updated: Flashcard[];
+    if (replaceSubjectCards && newCards.length > 0) {
+      const targetSubjectId = newCards[0].subjectId;
+      const filtered = existing.filter(
+        (c) => !((c.isMockInterview || c.deckType === "mock-interview") && c.subjectId === targetSubjectId)
+      );
+      updated = [...newCards, ...filtered];
+    } else {
+      updated = [...newCards, ...existing];
+    }
+
+    writeScopedJson(FLASHCARDS_STORAGE_KEY, updated);
+    window.dispatchEvent(new Event("exam_buddy_flashcards_updated"));
+    if (newCards.length > 0) {
+      await upsertFlashcardsToCloud(newCards, { replaceDeckCards: replaceSubjectCards });
+    }
+    return updated;
+  } catch (e) {
+    console.error("Failed to save and sync mock interview cards:", e);
     return newCards;
   }
 }
@@ -419,7 +461,7 @@ export function getVerifiedCardsForSubject(subject: Subject): Flashcard[] {
   if (!facultySeeds) return [];
 
   return facultySeeds.map((item, idx) => ({
-    id: `viva-${subject.id}-q${idx + 1}-${Date.now()}`,
+    id: createFlashcardId(`viva-${subject.id}-q${idx + 1}`),
     subjectId: subject.id,
     subjectName: subject.name,
     subjectCode: subject.code,
@@ -442,25 +484,64 @@ export function getVerifiedCardsForSubject(subject: Subject): Flashcard[] {
 
 /**
  * Automatically purges any corrupted cards containing binary tokens or non-text glyphs,
- * repairs the BUSI Q1/Q2 merge bug, and auto-seeds all configured subjects with 10 verified faculty cards.
+ * migrates any legacy unscoped mock-interview cards into the active user scope,
+ * and normalizes card answers for revision.
  */
 export function purgeCorruptedFlashcards(): Flashcard[] {
   if (typeof window === "undefined") return [];
 
   try {
-    const stored = localStorage.getItem(getScopedKey(FLASHCARDS_STORAGE_KEY));
-    if (!stored) return [];
-    const parsed: Flashcard[] = JSON.parse(stored);
-    if (!Array.isArray(parsed)) return [];
+    const scopedKey = getScopedKey(FLASHCARDS_STORAGE_KEY);
+    const stored = localStorage.getItem(scopedKey);
+    const parsed: Flashcard[] = stored ? JSON.parse(stored) : [];
+    const baseList = Array.isArray(parsed) ? parsed : [];
     let hasChanges = false;
 
     const LEGACY_DUMMY_IDS = new Set(["dsa", "cn", "dbms", "os", "math", "dm"]);
-    let cleaned = parsed.filter(
+    let cleaned = baseList.filter(
       (c) =>
         !isCorruptedQuestion(c.question) &&
         !isCorruptedQuestion(c.answer) &&
         !LEGACY_DUMMY_IDS.has(c.subjectId)
     );
+
+    // Migrate any cards previously saved to the legacy unscoped key
+    const unscopedRaw = localStorage.getItem(FLASHCARDS_STORAGE_KEY);
+    if (unscopedRaw) {
+      try {
+        const unscopedParsed: Flashcard[] = JSON.parse(unscopedRaw);
+        if (Array.isArray(unscopedParsed) && unscopedParsed.length > 0) {
+          const validUnscoped = unscopedParsed.filter(
+            (c) =>
+              !isCorruptedQuestion(c.question) &&
+              !isCorruptedQuestion(c.answer) &&
+              !LEGACY_DUMMY_IDS.has(c.subjectId)
+          );
+          const existingKeys = new Set(
+            cleaned.map((c) => `${c.subjectId}::${c.question.trim().toLowerCase()}`)
+          );
+          const migrated: Flashcard[] = [];
+          for (const card of validUnscoped) {
+            const dedupeKey = `${card.subjectId}::${card.question.trim().toLowerCase()}`;
+            if (!existingKeys.has(dedupeKey)) {
+              existingKeys.add(dedupeKey);
+              migrated.push(card);
+            }
+          }
+          if (migrated.length > 0) {
+            cleaned = [...migrated, ...cleaned];
+            hasChanges = true;
+            const migratedMock = migrated.filter(
+              (c) => c.isMockInterview || c.deckType === "mock-interview"
+            );
+            if (migratedMock.length > 0) {
+              void upsertFlashcardsToCloud(migratedMock);
+            }
+          }
+        }
+      } catch {}
+      localStorage.removeItem(FLASHCARDS_STORAGE_KEY);
+    }
 
     cleaned = cleaned.map((c) => {
       const formatted = formatAnswerForRevision(c.answer, c.question);
@@ -471,8 +552,8 @@ export function purgeCorruptedFlashcards(): Flashcard[] {
       return c;
     });
 
-    if (cleaned.length !== parsed.length || hasChanges) {
-      localStorage.setItem(getScopedKey(FLASHCARDS_STORAGE_KEY), JSON.stringify(cleaned));
+    if (cleaned.length !== baseList.length || hasChanges) {
+      localStorage.setItem(scopedKey, JSON.stringify(cleaned));
       window.dispatchEvent(new Event("exam_buddy_flashcards_updated"));
     }
     return cleaned;
@@ -483,18 +564,25 @@ export function purgeCorruptedFlashcards(): Flashcard[] {
 }
 
 /**
- * Deletes all cards for a specific subject so the user can cleanly re-upload.
+ * Deletes cards for a specific subject so the user can cleanly re-upload.
  */
-export function deleteCardsForSubject(subjectId: string): void {
+export function deleteCardsForSubject(subjectId: string, mockOnly: boolean = false): void {
   if (typeof window === "undefined") return;
 
   try {
-    const stored = localStorage.getItem(getScopedKey(FLASHCARDS_STORAGE_KEY));
-    if (!stored) return;
-    const parsed: Flashcard[] = JSON.parse(stored);
-    const filtered = parsed.filter((c) => c.subjectId !== subjectId);
-    localStorage.setItem(getScopedKey(FLASHCARDS_STORAGE_KEY), JSON.stringify(filtered));
-    window.dispatchEvent(new Event("exam_buddy_flashcards_updated"));
+    const scopedKey = getScopedKey(FLASHCARDS_STORAGE_KEY);
+    const stored = localStorage.getItem(scopedKey);
+    if (stored) {
+      const parsed: Flashcard[] = JSON.parse(stored);
+      const filtered = parsed.filter((c) => {
+        if (c.subjectId !== subjectId) return true;
+        if (mockOnly) return !(c.isMockInterview || c.deckType === "mock-interview");
+        return false;
+      });
+      localStorage.setItem(scopedKey, JSON.stringify(filtered));
+      window.dispatchEvent(new Event("exam_buddy_flashcards_updated"));
+    }
+    void deleteFlashcardsForSubjectFromCloud(subjectId, mockOnly);
   } catch (e) {
     console.error("Failed to delete cards for subject:", e);
   }
@@ -543,6 +631,34 @@ export function computeMasterySummary(
       percentage,
     };
   });
+
+  // Also include any mock-interview card groups whose subjectId isn't in the configured subjects list
+  const knownSubjectIds = new Set(subjects.map((s) => s.id));
+  const extraSubjectMap = new Map<string, Flashcard[]>();
+  for (const card of mockCards) {
+    if (!knownSubjectIds.has(card.subjectId)) {
+      const arr = extraSubjectMap.get(card.subjectId) || [];
+      arr.push(card);
+      extraSubjectMap.set(card.subjectId, arr);
+    }
+  }
+  for (const [subjId, subjCards] of extraSubjectMap.entries()) {
+    const sample = subjCards[0];
+    const total = subjCards.length;
+    const mastered = subjCards.filter((c) => c.masteryStatus === "mastered").length;
+    const remaining = total - mastered;
+    const percentage = total > 0 ? Math.round((mastered / total) * 100) : 0;
+    bySubject.push({
+      subjectId: subjId,
+      subjectName: sample.subjectName || "Uploaded Shortlist",
+      subjectCode: sample.subjectCode || "SUB",
+      subjectColor: sample.subjectColor || "#06B6D4",
+      totalQuestions: total,
+      masteredCount: mastered,
+      remainingCount: remaining,
+      percentage,
+    });
+  }
 
   const totalQuestions = mockCards.length;
   const totalMastered = mockCards.filter((c) => c.masteryStatus === "mastered").length;

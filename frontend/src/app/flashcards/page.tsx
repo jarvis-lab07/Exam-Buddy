@@ -102,8 +102,24 @@ function FlashcardsContent() {
     loadCards();
     void fetchFlashcardsFromCloud().then((cloud) => {
       if (cloud !== null) {
-        writeScopedJson("exam_buddy_flashcards", cloud);
-        setAllCards(cloud);
+        const localNow = readScopedJson<Flashcard[]>("exam_buddy_flashcards", []);
+        const cloudIds = new Set(cloud.map((c) => c.id));
+        const cloudKeys = new Set(
+          cloud.map((c) => `${c.subjectId}::${c.question.trim().toLowerCase()}`)
+        );
+        const unsyncedLocalMock = localNow.filter(
+          (c) =>
+            (c.isMockInterview || c.deckType === "mock-interview") &&
+            !cloudIds.has(c.id) &&
+            !cloudKeys.has(`${c.subjectId}::${c.question.trim().toLowerCase()}`)
+        );
+        if (unsyncedLocalMock.length > 0) {
+          void upsertFlashcardsToCloud(unsyncedLocalMock);
+        }
+        const merged = [...unsyncedLocalMock, ...cloud];
+        writeScopedJson("exam_buddy_flashcards", merged);
+        setAllCards(merged);
+        window.dispatchEvent(new Event("exam_buddy_flashcards_updated"));
       }
     });
     window.addEventListener("exam_buddy_flashcards_updated", loadCards);
@@ -449,26 +465,26 @@ function FlashcardsContent() {
               </button>
 
               {/* Individual Subject Filter Pills */}
-              {userSubjects.map((subj) => (
+              {masterySummary.bySubject.map((stat) => (
                 <button
-                  key={subj.id}
+                  key={stat.subjectId}
                   type="button"
                   onClick={() => {
-                    setSelectedSubjectFilter(subj.id);
+                    setSelectedSubjectFilter(stat.subjectId);
                     setCurrentIndex(0);
                     setIsSessionComplete(false);
                   }}
                   className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition-all ${
-                    selectedSubjectFilter === subj.id
+                    selectedSubjectFilter === stat.subjectId
                       ? "bg-cyan-600 text-white border border-cyan-500/40"
                       : "bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-card)] hover:bg-[var(--bg-elevated)]"
                   }`}
                 >
                   <span
                     className="w-2 h-2 rounded-full inline-block"
-                    style={{ backgroundColor: subj.color }}
+                    style={{ backgroundColor: stat.subjectColor }}
                   />
-                  <span>{subj.name}</span>
+                  <span>{stat.subjectName}</span>
                 </button>
               ))}
             </div>
@@ -513,7 +529,7 @@ function FlashcardsContent() {
                 <button
                   type="button"
                   onClick={() => {
-                    deleteCardsForSubject(selectedSubjectFilter);
+                    deleteCardsForSubject(selectedSubjectFilter, true);
                     handleReset();
                   }}
                   className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 text-xs flex items-center gap-1 transition-colors"

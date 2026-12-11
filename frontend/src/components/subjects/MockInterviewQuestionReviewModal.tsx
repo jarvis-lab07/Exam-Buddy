@@ -15,7 +15,7 @@ import { Subject, Flashcard } from "@/types";
 import {
   parseQuestionsAndAnswersFromRawText,
   generateVivaCardsForQuestions,
-  saveMockInterviewFlashcards,
+  saveMockInterviewFlashcardsAndSync,
   ExtractedQuestionItem,
 } from "@/lib/mock-interview-service";
 
@@ -59,7 +59,7 @@ export function MockInterviewQuestionReviewModal({
 
     try {
       const cards = await generateVivaCardsForQuestions(subject, parsedItems);
-      saveMockInterviewFlashcards(cards, true);
+      await saveMockInterviewFlashcardsAndSync(cards, true);
       onSuccess(cards);
       onClose();
     } catch (e) {
