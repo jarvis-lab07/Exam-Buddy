@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { Sidebar, type SidebarState } from "./Sidebar";
 import { Header } from "./Header";
 import { cn } from "@/lib/utils";
@@ -14,6 +15,8 @@ interface AppShellProps {
 const DOCK_EXPANDED_KEY = "exam_buddy_dock_expanded";
 
 export function AppShell({ children }: AppShellProps) {
+  const pathname = usePathname();
+  const isFullCanvasRoute = pathname === "/chat";
   const [sidebarState, setSidebarState] = useState<SidebarState>("open");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [dockExpanded, setDockExpanded] = useState<boolean>(false);
@@ -85,7 +88,12 @@ export function AppShell({ children }: AppShellProps) {
         />
 
         <div className="flex flex-1 w-full">
-          <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-none w-full transition-all duration-300 ease-in-out">
+          <main
+            className={cn(
+              "flex-1 max-w-none w-full transition-all duration-300 ease-in-out",
+              isFullCanvasRoute ? "p-2 sm:p-3 lg:p-4" : "p-4 sm:p-6 lg:p-8"
+            )}
+          >
             {children}
           </main>
         </div>

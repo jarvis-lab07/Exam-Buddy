@@ -24,6 +24,8 @@ import {
   FileText,
   HelpCircle,
   Compass,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import {
   getActiveProvider,
@@ -135,7 +137,7 @@ function renderMarkdown(text: string, onCopyCode?: (code: string) => void): Reac
         const [headers, ...bodyRows] = tableRows;
         nodes.push(
           <div key={`table-${i}`} className="my-4 overflow-x-auto rounded-xl border border-[var(--border-card)] bg-[var(--bg-elevated)]/40 shadow-xs">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="w-full text-left text-[13px] border-collapse">
               <thead>
                 <tr className="border-b border-[var(--border-card)] bg-white/[0.04]">
                   {headers.map((h, hIdx) => (
@@ -168,7 +170,7 @@ function renderMarkdown(text: string, onCopyCode?: (code: string) => void): Reac
       nodes.push(
         <h4
           key={`h3-${i}`}
-          className="text-[var(--text-primary)] font-bold text-sm mt-5 mb-2 flex items-center gap-2 border-b border-[var(--border-card)] pb-1"
+          className="text-[var(--text-primary)] font-bold text-base mt-5 mb-2 flex items-center gap-2 border-b border-[var(--border-card)] pb-1.5"
         >
           {renderInline(line.slice(4))}
         </h4>
@@ -179,7 +181,7 @@ function renderMarkdown(text: string, onCopyCode?: (code: string) => void): Reac
 
     if (line.startsWith("## ")) {
       nodes.push(
-        <h3 key={`h2-${i}`} className="text-[var(--text-primary)] font-extrabold text-base mt-6 mb-2">
+        <h3 key={`h2-${i}`} className="text-[var(--text-primary)] font-extrabold text-lg mt-6 mb-2.5">
           {renderInline(line.slice(3))}
         </h3>
       );
@@ -195,10 +197,10 @@ function renderMarkdown(text: string, onCopyCode?: (code: string) => void): Reac
         i++;
       }
       nodes.push(
-        <ul key={`ul-${i}`} className="my-2.5 space-y-1.5 pl-2">
+        <ul key={`ul-${i}`} className="my-2.5 space-y-2 pl-2">
           {listItems.map((item, idx) => (
-            <li key={idx} className="text-[var(--text-primary)] text-sm flex gap-2.5 leading-relaxed">
-              <span className="text-violet-400 font-bold mt-1 shrink-0">•</span>
+            <li key={idx} className="text-[var(--text-primary)] text-[15px] flex gap-2.5 leading-7">
+              <span className="text-violet-400 font-bold mt-0.5 shrink-0">•</span>
               <span>{renderInline(item)}</span>
             </li>
           ))}
@@ -216,10 +218,10 @@ function renderMarkdown(text: string, onCopyCode?: (code: string) => void): Reac
         i++;
       }
       nodes.push(
-        <ol key={`ol-${i}`} className="my-2.5 space-y-1.5 pl-2">
+        <ol key={`ol-${i}`} className="my-2.5 space-y-2 pl-2">
           {listItems.map((item, idx) => (
-            <li key={idx} className="text-[var(--text-primary)] text-sm flex gap-2.5 leading-relaxed">
-              <span className="text-violet-400 font-semibold shrink-0 min-w-[1.2rem]">{item.num}.</span>
+            <li key={idx} className="text-[var(--text-primary)] text-[15px] flex gap-2.5 leading-7">
+              <span className="text-violet-400 font-semibold shrink-0 min-w-[1.35rem]">{item.num}.</span>
               <span>{renderInline(item.text)}</span>
             </li>
           ))}
@@ -244,7 +246,7 @@ function renderMarkdown(text: string, onCopyCode?: (code: string) => void): Reac
 
     // 8. Regular Paragraph
     nodes.push(
-      <p key={`p-${i}`} className="text-[var(--text-primary)] text-sm leading-relaxed mb-1">
+      <p key={`p-${i}`} className="text-[var(--text-primary)] text-[15px] leading-7 mb-1.5">
         {renderInline(line)}
       </p>
     );
@@ -409,6 +411,7 @@ function ChatContent() {
   // Dropdown states for compact header controls
   const [isScopeOpen, setIsScopeOpen] = useState(false);
   const [isLevelOpen, setIsLevelOpen] = useState(false);
+  const [isWideMode, setIsWideMode] = useState(true);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
@@ -767,9 +770,16 @@ function ChatContent() {
 
   const keyCount = typeof window !== "undefined" ? getStoredApiKeys(activeProvider).length : 0;
   const ScopeIcon = SCOPE_LABELS[activeScope].icon;
+  const selectedSubjectObj = subjects.find((s) => s.id === selectedSubject);
+  const selectedSubjectLabel = selectedSubjectObj
+    ? selectedSubjectObj.code
+      ? `${selectedSubjectObj.code}: ${selectedSubjectObj.name || selectedSubjectObj.title}`
+      : selectedSubjectObj.name || selectedSubjectObj.title || "Selected Subject"
+    : "All Subjects";
+  const contentWidthClass = isWideMode ? "max-w-5xl" : "max-w-3xl";
 
   return (
-    <div className="w-full h-[calc(100dvh-6.5rem)] sm:h-[calc(100dvh-7.5rem)] lg:h-[calc(100dvh-8.5rem)] flex flex-col rounded-2xl border border-[var(--border-card)] bg-[var(--bg-base)] overflow-hidden shadow-2xl relative">
+    <div className="w-full h-[calc(100dvh-4.75rem)] sm:h-[calc(100dvh-5.5rem)] flex flex-col rounded-2xl border border-[var(--border-card)] bg-[var(--bg-base)] overflow-hidden shadow-2xl relative">
       {/* ── 1. Slim, Modern Sticky Top Toolbar ── */}
       <header className="min-h-14 px-3 sm:px-5 py-2 border-b border-[var(--border-card)] bg-[var(--bg-surface)]/80 backdrop-blur-md flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 shrink-0 z-20">
         {/* Left: Brand & Model Identifier */}
@@ -914,6 +924,16 @@ function ChatContent() {
             )}
           </button>
 
+          {/* Wide / Compact Reading Toggle */}
+          <button
+            type="button"
+            onClick={() => setIsWideMode((v) => !v)}
+            title={isWideMode ? "Switch to compact reading column" : "Expand reading width"}
+            className="hidden md:flex h-8 w-8 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--border-card)] border border-[var(--border-card)] text-[var(--text-muted)] hover:text-[var(--text-primary)] items-center justify-center transition-colors"
+          >
+            {isWideMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+          </button>
+
           {/* Clear Chat */}
           {messages.length > 0 && (
             <button
@@ -930,9 +950,9 @@ function ChatContent() {
       {/* ── 2. Comfortable, Expansive Chat Reading Canvas ── */}
       <div
         ref={scrollAreaRef}
-        className="flex-1 overflow-y-auto px-4 sm:px-6 py-6 pb-32 space-y-6"
+        className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 py-5 pb-6 space-y-6"
       >
-        <div className="max-w-3xl mx-auto space-y-6">
+        <div className={`${contentWidthClass} mx-auto space-y-6 transition-all duration-200`}>
           {/* Welcome / Hero Starter State (Displayed before first query) */}
           {messages.length === 0 && (
             <div className="py-4 text-center space-y-6 animate-in fade-in duration-300">
@@ -1004,7 +1024,7 @@ function ChatContent() {
                 </div>
 
                 {/* Message Body */}
-                <div className="max-w-[88%] sm:max-w-[82%] space-y-1.5 text-left">
+                <div className="max-w-[94%] sm:max-w-[90%] space-y-1.5 text-left">
                   {/* Assistant Meta Header */}
                   {!isUser && (
                     <div className="flex items-center gap-2 text-[11px] text-[var(--text-muted)] pl-1">
@@ -1026,7 +1046,7 @@ function ChatContent() {
 
                   {/* Message Bubble Content */}
                   <div
-                    className={`rounded-2xl p-4 text-sm leading-relaxed shadow-xs text-left ${
+                    className={`rounded-2xl px-5 py-4 text-[15px] leading-7 shadow-xs text-left ${
                       isUser
                         ? "bg-violet-600 text-white font-medium rounded-tr-xs shadow-md"
                         : m.isError
@@ -1119,9 +1139,9 @@ function ChatContent() {
         </div>
       </div>
 
-      {/* ── 3. Floating Modern Input Dock (ChatGPT / Claude Style) ── */}
-      <footer className="absolute bottom-0 inset-x-0 p-3 sm:px-6 bg-gradient-to-t from-[var(--bg-base)] via-[var(--bg-base)]/95 to-transparent pt-8 pointer-events-none z-10">
-        <div className="max-w-3xl mx-auto space-y-2 pointer-events-auto">
+      {/* ── 3. Clean Non-Overlapping Input Dock ── */}
+      <footer className="shrink-0 px-4 sm:px-8 py-3 border-t border-[var(--border-card)] bg-[var(--bg-surface)]/75 backdrop-blur-md z-10">
+        <div className={`${contentWidthClass} mx-auto space-y-1.5 transition-all duration-200`}>
           {/* Capsule Input Container */}
           <div className="rounded-2xl border border-[var(--border-card)] bg-[var(--bg-elevated)] shadow-xl p-2.5 transition-all focus-within:border-violet-500/50 focus-within:ring-2 focus-within:ring-violet-500/10">
             {/* Active Mode Pills bar inside input */}
@@ -1133,9 +1153,18 @@ function ChatContent() {
               <span className="text-emerald-700 dark:text-emerald-400 font-medium">
                 {LEVEL_LABELS[explanationLevel].label}
               </span>
-              <span className="text-[var(--text-muted)] truncate max-w-[140px]">
-                {selectedSubject === "all" ? "All Subjects" : selectedSubject}
+              <span className="text-[var(--text-muted)] truncate max-w-[220px]">
+                {selectedSubjectLabel}
               </span>
+              {!hasApiKey && activeProvider !== "ollama" && (
+                <button
+                  type="button"
+                  onClick={() => setIsKeyModalOpen(true)}
+                  className="ml-auto text-amber-400 hover:text-amber-300 font-semibold hover:underline"
+                >
+                  Offline fallback active · Click to add {AI_PROVIDERS[activeProvider].name.split(" ")[0]} API Key
+                </button>
+              )}
             </div>
 
             {/* Textarea + Action Button Row */}

@@ -101,7 +101,7 @@ const navItems = [
     name: "AI Tutor Chat",
     href: "/chat",
     icon: Bot,
-    badge: "GPT-4o",
+    badge: "RAG AI",
     badgeClass: "bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/25",
   },
   {
