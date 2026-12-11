@@ -1,11 +1,34 @@
 import { Flashcard, Subject } from "@/types";
 import { executeAISearch } from "@/lib/ai-service";
-import { FACULTY_DATA_BY_SUBJECT } from "./viva-faculty-data";
-import { getUserSubjects } from "./subject-service";
 import { getScopedKey, readScopedJson, writeScopedJson } from "./user-storage";
 import { upsertFlashcardsToCloud, deleteFlashcardsForSubjectFromCloud } from "./db-service";
 
 const FLASHCARDS_STORAGE_KEY = "exam_buddy_flashcards";
+
+export const LEGACY_PRECODED_SUBJECT_IDS = new Set([
+  "dsa",
+  "cn",
+  "dbms",
+  "os",
+  "math",
+  "dm",
+  "info-cyber",
+  "busi-analytics",
+  "machine-learning",
+  "automata-compiler",
+  "adv-algorithms",
+  "subj-default",
+]);
+
+export function isLegacyPrecodedCard(card: Pick<Flashcard, "id" | "subjectId" | "question" | "examTip">): boolean {
+  if (!card) return true;
+  if (LEGACY_PRECODED_SUBJECT_IDS.has(card.subjectId)) return true;
+  if (card.id.startsWith("sample-mistake-")) return true;
+  if (card.question?.startsWith("[Exam Error]") && card.examTip?.includes("Common University Trap")) {
+    return true;
+  }
+  return false;
+}
 
 function createFlashcardId(fallbackPrefix: string): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -434,123 +457,54 @@ export async function saveMockInterviewFlashcardsAndSync(
 }
 
 /**
- * Automatically purges any corrupted cards containing binary tokens or non-text glyphs.
+ * Disabled: registered users must only get flashcards from their own created subjects and uploaded documents.
  */
-/**
- * Generates verified cards for a subject from the faculty seed database.
- */
-export function getVerifiedCardsForSubject(subject: Subject): Flashcard[] {
-  const codePrefix = subject.code.slice(0, 4).toUpperCase();
-  let facultySeeds = FACULTY_DATA_BY_SUBJECT[codePrefix];
-
-  if (!facultySeeds) {
-    const nameLower = subject.name.toLowerCase();
-    if (nameLower.includes("cyber") || nameLower.includes("security")) {
-      facultySeeds = FACULTY_DATA_BY_SUBJECT["INFO"];
-    } else if (nameLower.includes("business") || nameLower.includes("intelligence") || nameLower.includes("analytics")) {
-      facultySeeds = FACULTY_DATA_BY_SUBJECT["BUSI"];
-    } else if (nameLower.includes("machine") || nameLower.includes("learning")) {
-      facultySeeds = FACULTY_DATA_BY_SUBJECT["MACH"];
-    } else if (nameLower.includes("automata") || nameLower.includes("compiler")) {
-      facultySeeds = FACULTY_DATA_BY_SUBJECT["AUTO"];
-    } else if (nameLower.includes("algorithm")) {
-      facultySeeds = FACULTY_DATA_BY_SUBJECT["ADVA"];
-    }
-  }
-
-  if (!facultySeeds) return [];
-
-  return facultySeeds.map((item, idx) => ({
-    id: createFlashcardId(`viva-${subject.id}-q${idx + 1}`),
-    subjectId: subject.id,
-    subjectName: subject.name,
-    subjectCode: subject.code,
-    subjectColor: subject.color,
-    unitNumber: 1,
-    unitTitle: "Mock Interview Shortlist",
-    question: item.question,
-    answer: formatAnswerForRevision(item.answer, item.question),
-    examTip: item.companyTag
-      ? `🏢 ${item.companyTag} Placement Shortlist | Keywords: ${item.keywords.join(", ")} | Verified Faculty Answer`
-      : `Keywords: ${item.keywords.join(", ")} | Verified Faculty Answer`,
-    difficulty: "medium",
-    deckType: "mock-interview",
-    masteryStatus: "new",
-    isMockInterview: true,
-    keywords: item.keywords,
-    companyTag: item.companyTag,
-  }));
+export function getVerifiedCardsForSubject(_subject: Subject): Flashcard[] {
+  return [];
 }
 
 /**
- * Automatically purges any corrupted cards containing binary tokens or non-text glyphs,
- * migrates any legacy unscoped mock-interview cards into the active user scope,
- * and normalizes card answers for revision.
+ * Automatically purges corrupted, precoded demo, and duplicate cards from the active user's scope,
+ * clears any legacy unscoped storage key, and normalizes card answers for revision.
  */
 export function purgeCorruptedFlashcards(): Flashcard[] {
   if (typeof window === "undefined") return [];
 
   try {
+    // Discard any legacy unscoped cards so old precoded demo seeds never leak into registered accounts
+    if (localStorage.getItem(FLASHCARDS_STORAGE_KEY) !== null) {
+      localStorage.removeItem(FLASHCARDS_STORAGE_KEY);
+    }
+
     const scopedKey = getScopedKey(FLASHCARDS_STORAGE_KEY);
     const stored = localStorage.getItem(scopedKey);
     const parsed: Flashcard[] = stored ? JSON.parse(stored) : [];
     const baseList = Array.isArray(parsed) ? parsed : [];
     let hasChanges = false;
 
-    const LEGACY_DUMMY_IDS = new Set(["dsa", "cn", "dbms", "os", "math", "dm"]);
-    let cleaned = baseList.filter(
-      (c) =>
-        !isCorruptedQuestion(c.question) &&
-        !isCorruptedQuestion(c.answer) &&
-        !LEGACY_DUMMY_IDS.has(c.subjectId)
-    );
+    const seenKeys = new Set<string>();
+    const cleaned: Flashcard[] = [];
+    for (const c of baseList) {
+      if (isCorruptedQuestion(c.question) || isCorruptedQuestion(c.answer) || isLegacyPrecodedCard(c)) {
+        hasChanges = true;
+        continue;
+      }
+      const isMock = Boolean(c.isMockInterview || c.deckType === "mock-interview");
+      const dedupeKey = `${isMock ? "mock" : c.deckType || "high-yield"}::${c.subjectId}::${c.question.trim().toLowerCase()}`;
+      if (seenKeys.has(dedupeKey)) {
+        hasChanges = true;
+        continue;
+      }
+      seenKeys.add(dedupeKey);
 
-    // Migrate any cards previously saved to the legacy unscoped key
-    const unscopedRaw = localStorage.getItem(FLASHCARDS_STORAGE_KEY);
-    if (unscopedRaw) {
-      try {
-        const unscopedParsed: Flashcard[] = JSON.parse(unscopedRaw);
-        if (Array.isArray(unscopedParsed) && unscopedParsed.length > 0) {
-          const validUnscoped = unscopedParsed.filter(
-            (c) =>
-              !isCorruptedQuestion(c.question) &&
-              !isCorruptedQuestion(c.answer) &&
-              !LEGACY_DUMMY_IDS.has(c.subjectId)
-          );
-          const existingKeys = new Set(
-            cleaned.map((c) => `${c.subjectId}::${c.question.trim().toLowerCase()}`)
-          );
-          const migrated: Flashcard[] = [];
-          for (const card of validUnscoped) {
-            const dedupeKey = `${card.subjectId}::${card.question.trim().toLowerCase()}`;
-            if (!existingKeys.has(dedupeKey)) {
-              existingKeys.add(dedupeKey);
-              migrated.push(card);
-            }
-          }
-          if (migrated.length > 0) {
-            cleaned = [...migrated, ...cleaned];
-            hasChanges = true;
-            const migratedMock = migrated.filter(
-              (c) => c.isMockInterview || c.deckType === "mock-interview"
-            );
-            if (migratedMock.length > 0) {
-              void upsertFlashcardsToCloud(migratedMock);
-            }
-          }
-        }
-      } catch {}
-      localStorage.removeItem(FLASHCARDS_STORAGE_KEY);
-    }
-
-    cleaned = cleaned.map((c) => {
       const formatted = formatAnswerForRevision(c.answer, c.question);
       if (formatted !== c.answer) {
         hasChanges = true;
-        return { ...c, answer: formatted };
+        cleaned.push({ ...c, answer: formatted });
+      } else {
+        cleaned.push(c);
       }
-      return c;
-    });
+    }
 
     if (cleaned.length !== baseList.length || hasChanges) {
       localStorage.setItem(scopedKey, JSON.stringify(cleaned));
@@ -609,9 +563,10 @@ export function computeMasterySummary(
   subjects: Subject[],
   allCards: Flashcard[]
 ): OverallMasterySummary {
+  const userSubjectIds = new Set(subjects.map((s) => s.id));
   const mockCards = allCards
-    .filter((c) => !isCorruptedQuestion(c.question))
-    .filter((c) => c.isMockInterview || c.deckType === "mock-interview");
+    .filter((c) => !isCorruptedQuestion(c.question) && !isLegacyPrecodedCard(c))
+    .filter((c) => (c.isMockInterview || c.deckType === "mock-interview") && userSubjectIds.has(c.subjectId));
 
   const bySubject: SubjectMasteryStat[] = subjects.map((subj) => {
     const subjCards = mockCards.filter((c) => c.subjectId === subj.id);
@@ -631,34 +586,6 @@ export function computeMasterySummary(
       percentage,
     };
   });
-
-  // Also include any mock-interview card groups whose subjectId isn't in the configured subjects list
-  const knownSubjectIds = new Set(subjects.map((s) => s.id));
-  const extraSubjectMap = new Map<string, Flashcard[]>();
-  for (const card of mockCards) {
-    if (!knownSubjectIds.has(card.subjectId)) {
-      const arr = extraSubjectMap.get(card.subjectId) || [];
-      arr.push(card);
-      extraSubjectMap.set(card.subjectId, arr);
-    }
-  }
-  for (const [subjId, subjCards] of extraSubjectMap.entries()) {
-    const sample = subjCards[0];
-    const total = subjCards.length;
-    const mastered = subjCards.filter((c) => c.masteryStatus === "mastered").length;
-    const remaining = total - mastered;
-    const percentage = total > 0 ? Math.round((mastered / total) * 100) : 0;
-    bySubject.push({
-      subjectId: subjId,
-      subjectName: sample.subjectName || "Uploaded Shortlist",
-      subjectCode: sample.subjectCode || "SUB",
-      subjectColor: sample.subjectColor || "#06B6D4",
-      totalQuestions: total,
-      masteredCount: mastered,
-      remainingCount: remaining,
-      percentage,
-    });
-  }
 
   const totalQuestions = mockCards.length;
   const totalMastered = mockCards.filter((c) => c.masteryStatus === "mastered").length;

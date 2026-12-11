@@ -43,6 +43,7 @@ import { getAIAnalyticsSummary } from "@/lib/ai-gateway/logger";
 import { getActiveProvider, getSelectedModel } from "@/lib/ai-service";
 import { getUserSubjects } from "@/lib/subject-service";
 import { getScopedKey, readScopedJson } from "@/lib/user-storage";
+import { purgeCorruptedFlashcards } from "@/lib/mock-interview-service";
 
 export type SidebarState = "open" | "icon" | "hidden";
 
@@ -298,7 +299,7 @@ export function Sidebar({
         const subjCount = getUserSubjects().length;
         const tasks = readScopedJson<any[]>("exam_buddy_tasks", []);
         const pending = Array.isArray(tasks) ? tasks.filter((t) => !t?.completed).length : 0;
-        const cards = readScopedJson<any[]>("exam_buddy_flashcards", []);
+        const cards = purgeCorruptedFlashcards();
         const cardCount = Array.isArray(cards) ? cards.length : 0;
         setNavCounts({ subjects: subjCount, pendingTasks: pending, flashcards: cardCount });
       } catch {}

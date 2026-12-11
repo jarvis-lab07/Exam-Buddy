@@ -499,6 +499,29 @@ function decodeFlashcardDeckUnitId(
   };
 }
 
+const LEGACY_PRECODED_SUBJECT_IDS = new Set([
+  'dsa',
+  'cn',
+  'dbms',
+  'os',
+  'math',
+  'dm',
+  'info-cyber',
+  'busi-analytics',
+  'machine-learning',
+  'automata-compiler',
+  'adv-algorithms',
+  'subj-default',
+]);
+
+function isLegacyPrecodedCloudCard(subjectId: string, question?: string, explanation?: string | null): boolean {
+  if (LEGACY_PRECODED_SUBJECT_IDS.has(subjectId)) return true;
+  if (question && question.startsWith('[Exam Error]') && explanation?.includes('Common University Trap')) {
+    return true;
+  }
+  return false;
+}
+
 export async function fetchFlashcardsFromCloud(): Promise<Flashcard[] | null> {
   if (!isSupabaseConfigured()) return null;
 
@@ -507,30 +530,76 @@ export async function fetchFlashcardsFromCloud(): Promise<Flashcard[] | null> {
     const { data: userData } = await supabase.auth.getUser();
     if (!userData.user) return null;
 
-    const { data: decks, error } = await supabase
-      .from('flashcard_decks')
-      .select('*, flashcards(*)')
-      .eq('user_id', userData.user.id);
+    const [{ data: decks, error }, { data: userSubjectsData, error: subjErr }] = await Promise.all([
+      supabase
+        .from('flashcard_decks')
+        .select('*, flashcards(*)')
+        .eq('user_id', userData.user.id),
+      supabase
+        .from('subjects')
+        .select('id')
+        .eq('user_id', userData.user.id),
+    ]);
 
     if (error) return null;
 
+    const validUserSubjectIds = !subjErr && Array.isArray(userSubjectsData)
+      ? new Set(userSubjectsData.map((s) => String(s.id)))
+      : null;
+
     const cards: Flashcard[] = [];
+    const decksToDelete: string[] = [];
+    const duplicateCardIdsToDelete: string[] = [];
+
     for (const deck of decks || []) {
+      const deckSubjectId = String(deck.subject_id || '');
       const deckCards: any[] = Array.isArray(deck.flashcards) ? deck.flashcards : [];
       const firstExplanation = deckCards[0]?.explanation || null;
       const deckMeta = decodeFlashcardDeckUnitId(deck.unit_id, firstExplanation);
+      const isMockDeck =
+        deckMeta.isMockInterview ||
+        deckCards.some((fc) => decodeFlashcardDeckUnitId(deck.unit_id, fc.explanation).isMockInterview);
 
-      for (const fc of deckCards) {
+      // Remove legacy precoded demo decks and orphaned mock decks not tied to any user-created subject
+      const isOrphanedMockDeck =
+        isMockDeck &&
+        validUserSubjectIds !== null &&
+        !validUserSubjectIds.has(deckSubjectId);
+
+      if (LEGACY_PRECODED_SUBJECT_IDS.has(deckSubjectId) || isOrphanedMockDeck) {
+        decksToDelete.push(String(deck.id));
+        continue;
+      }
+
+      const seenQuestionsInDeck = new Set<string>();
+      const sortedDeckCards = deckCards
+        .slice()
+        .sort((a, b) => (b.repetition_level ?? 0) - (a.repetition_level ?? 0));
+
+      for (const fc of sortedDeckCards) {
+        const questionText = String(fc.front || '');
+        if (isLegacyPrecodedCloudCard(deckSubjectId, questionText, fc.explanation)) {
+          duplicateCardIdsToDelete.push(String(fc.id));
+          continue;
+        }
+
+        const normQ = questionText.trim().toLowerCase();
+        if (normQ && seenQuestionsInDeck.has(normQ)) {
+          duplicateCardIdsToDelete.push(String(fc.id));
+          continue;
+        }
+        if (normQ) seenQuestionsInDeck.add(normQ);
+
         const cardMeta = decodeFlashcardDeckUnitId(deck.unit_id, fc.explanation);
         const isMock = deckMeta.isMockInterview || cardMeta.isMockInterview;
         cards.push({
           id: fc.id,
-          subjectId: deck.subject_id || '',
+          subjectId: deckSubjectId,
           subjectName: deck.title || 'General',
           subjectCode: deck.tag || 'CARD',
           subjectColor: deckMeta.subjectColor,
           unitTitle: deckMeta.unitTitle,
-          question: fc.front,
+          question: questionText,
           answer: fc.back,
           examTip: fc.explanation || undefined,
           difficulty: 'medium',
@@ -541,6 +610,14 @@ export async function fetchFlashcardsFromCloud(): Promise<Flashcard[] | null> {
         });
       }
     }
+
+    if (decksToDelete.length > 0) {
+      void supabase.from('flashcard_decks').delete().in('id', decksToDelete);
+    }
+    if (duplicateCardIdsToDelete.length > 0) {
+      void supabase.from('flashcards').delete().in('id', duplicateCardIdsToDelete);
+    }
+
     return cards;
   } catch {
     return null;
@@ -558,9 +635,16 @@ export async function upsertFlashcardsToCloud(
     const { data: userData } = await supabase.auth.getUser();
     if (!userData.user) return false;
 
+    const validCards = cards.filter(
+      (c) =>
+        !LEGACY_PRECODED_SUBJECT_IDS.has(c.subjectId) &&
+        !c.id.startsWith('sample-mistake-')
+    );
+    if (validCards.length === 0) return false;
+
     // Group by (subjectId, deckKind) so Mock Interview and Standard decks stay distinct
     const byDeckGroup = new Map<string, Flashcard[]>();
-    for (const c of cards) {
+    for (const c of validCards) {
       const subjKey = c.subjectId || c.subjectName || 'general';
       const isMock = Boolean(c.isMockInterview || c.deckType === 'mock-interview');
       const deckKind = isMock ? 'mock-interview' : (c.deckType || 'high-yield');
@@ -621,11 +705,21 @@ export async function upsertFlashcardsToCloud(
 
       if (!deckId) continue;
 
+      const existingFronts = new Set<string>();
       if (options?.replaceDeckCards) {
         await supabase.from('flashcards').delete().eq('deck_id', deckId);
+      } else {
+        const { data: existingRows } = await supabase
+          .from('flashcards')
+          .select('front')
+          .eq('deck_id', deckId);
+        for (const r of existingRows || []) {
+          if (r.front) existingFronts.add(String(r.front).trim().toLowerCase());
+        }
       }
 
       for (const c of group) {
+        const normQ = c.question.trim().toLowerCase();
         if (isUuid(c.id)) {
           await supabase.from('flashcards').upsert({
             id: c.id,
@@ -636,7 +730,9 @@ export async function upsertFlashcardsToCloud(
             repetition_level: c.masteryStatus === 'mastered' ? 1 : 0,
             interval_days: c.reviewIntervalDays ?? 1,
           });
-        } else {
+          existingFronts.add(normQ);
+        } else if (!existingFronts.has(normQ)) {
+          existingFronts.add(normQ);
           await supabase.from('flashcards').insert({
             deck_id: deckId,
             front: c.question,
