@@ -31,6 +31,7 @@ import {
   RegisteredStudentProfile,
 } from "@/lib/cohort-service";
 import { isDriveConnectedInStorage } from "@/lib/google-drive-service";
+import { ALL_REGIONAL_COLLEGES, COLLEGE_GROUPS } from "@/lib/college-directory";
 
 interface ProfileEditModalProps {
   isOpen: boolean;
@@ -55,10 +56,13 @@ const STANDARD_DEPARTMENTS = [
   "Computer Science & Engineering",
   "Information Technology",
   "Artificial Intelligence & Data Science",
+  "Computer Science & Business Systems (CSBS)",
+  "Electronics & Telecommunication (ENTC)",
   "Electronics & Telecommunication",
   "Mechanical Engineering",
   "Civil Engineering",
   "Electrical Engineering",
+  "Pharmacy / B.Pharm",
 ];
 
 const QUICK_DIVISIONS = ["Div A", "Div B", "Div C", "Div D"];
@@ -88,7 +92,9 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
   const { signOut, user: authUser, isConfigured } = useAuth();
 
   const [cohortDirectory, setCohortDirectory] = useState<CohortDirectoryItem[]>([]);
-  const [knownColleges, setKnownColleges] = useState<string[]>([]);
+  const [knownColleges, setKnownColleges] = useState<string[]>(ALL_REGIONAL_COLLEGES);
+  const [extraRegisteredColleges, setExtraRegisteredColleges] = useState<string[]>([]);
+  const [useCustomCollege, setUseCustomCollege] = useState(false);
   const [knownDepartments, setKnownDepartments] = useState<string[]>(STANDARD_DEPARTMENTS);
   const [useCustomDept, setUseCustomDept] = useState(false);
 
@@ -125,7 +131,19 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
 
     void fetchExistingCohortDirectory().then(({ cohorts, colleges, departments }) => {
       setCohortDirectory(cohorts);
-      setKnownColleges(colleges);
+      const regionalLower = new Set(ALL_REGIONAL_COLLEGES.map((c) => c.toLowerCase()));
+      const extraCols = colleges.filter((c) => c && !regionalLower.has(c.toLowerCase()));
+      const mergedCols = Array.from(new Set([...ALL_REGIONAL_COLLEGES, ...extraCols]));
+      setExtraRegisteredColleges(extraCols);
+      setKnownColleges(mergedCols);
+
+      const savedCol = (user.college || "").trim();
+      if (savedCol && !mergedCols.some((c) => c.toLowerCase() === savedCol.toLowerCase())) {
+        setUseCustomCollege(true);
+      } else {
+        setUseCustomCollege(false);
+      }
+
       const mergedDepts = Array.from(new Set([...STANDARD_DEPARTMENTS, ...departments]));
       setKnownDepartments(mergedDepts);
       if (dept && !mergedDepts.some((d) => d.toLowerCase() === dept.toLowerCase())) {
@@ -169,6 +187,9 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
 
   const applyCohortPreset = (item: CohortDirectoryItem) => {
     const normalized = normalizeSemesterAndYear(item.semester, item.year);
+    setUseCustomCollege(
+      !knownColleges.some((c) => c.toLowerCase() === item.college.toLowerCase())
+    );
     setUseCustomDept(
       !knownDepartments.some((d) => d.toLowerCase() === item.branch.toLowerCase())
     );
@@ -473,39 +494,80 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
               </div>
             )}
 
-            {/* College / Institute with Autocomplete & Quick Chips */}
+            {/* College / Institute with Regional Dropdown + Custom Toggle */}
             <div className="space-y-1.5">
-              <label className="font-semibold text-[var(--text-secondary)] flex items-center gap-1.5">
-                <Building2 className="w-3.5 h-3.5 text-cyan-400" />
-                College / Institute Name *
-              </label>
-              <input
-                type="text"
-                required
-                list="exambuddy-college-suggestions"
-                placeholder="Start typing or pick your registered college..."
-                value={formData.college || ""}
-                onChange={(e) => setFormData({ ...formData, college: e.target.value })}
-                className="w-full h-9 px-3 rounded-xl bg-[var(--input-bg)] border border-[var(--input-border)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-violet-500"
-              />
-              <datalist id="exambuddy-college-suggestions">
-                {knownColleges.map((col) => (
-                  <option key={col} value={col} />
-                ))}
-              </datalist>
-              {knownColleges.length > 0 && (
-                <div className="flex flex-wrap gap-1">
-                  {knownColleges.slice(0, 4).map((col) => (
-                    <button
-                      key={col}
-                      type="button"
-                      onClick={() => setFormData({ ...formData, college: col })}
-                      className="px-2 py-0.5 rounded-md bg-[var(--input-bg)] hover:bg-cyan-500/15 border border-[var(--border-card)] text-[10px] text-[var(--text-muted)] hover:text-cyan-300 transition-colors"
-                    >
-                      {col}
-                    </button>
+              <div className="flex items-center justify-between">
+                <label className="font-semibold text-[var(--text-secondary)] flex items-center gap-1.5">
+                  <Building2 className="w-3.5 h-3.5 text-cyan-400" />
+                  College / Institute Name *
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setUseCustomCollege((v) => !v)}
+                  className="text-[10px] text-cyan-400 hover:underline font-semibold"
+                >
+                  {useCustomCollege ? "Pick from regional list" : "Custom"}
+                </button>
+              </div>
+
+              {useCustomCollege ? (
+                <>
+                  <input
+                    type="text"
+                    required
+                    list="exambuddy-college-suggestions"
+                    placeholder="Type your college or institute name..."
+                    value={formData.college || ""}
+                    onChange={(e) => setFormData({ ...formData, college: e.target.value })}
+                    className="w-full h-9 px-3 rounded-xl bg-[var(--input-bg)] border border-[var(--input-border)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-violet-500"
+                  />
+                  <datalist id="exambuddy-college-suggestions">
+                    {knownColleges.map((col) => (
+                      <option key={col} value={col} />
+                    ))}
+                  </datalist>
+                </>
+              ) : (
+                <select
+                  required
+                  value={
+                    knownColleges.find(
+                      (c) => c.toLowerCase() === (formData.college || "").trim().toLowerCase()
+                    ) || ""
+                  }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === "__custom__") {
+                      setUseCustomCollege(true);
+                      return;
+                    }
+                    setFormData({ ...formData, college: val });
+                  }}
+                  className="w-full h-9 px-3 rounded-xl bg-[var(--input-bg)] border border-[var(--input-border)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-violet-500"
+                >
+                  <option value="" disabled>
+                    Select your college / institute...
+                  </option>
+                  {extraRegisteredColleges.length > 0 && (
+                    <optgroup label="Registered Class Colleges on Exam-Buddy">
+                      {extraRegisteredColleges.map((col) => (
+                        <option key={`reg-${col}`} value={col}>
+                          {col}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {COLLEGE_GROUPS.map((group) => (
+                    <optgroup key={group.region} label={group.region}>
+                      {group.colleges.map((col) => (
+                        <option key={col} value={col}>
+                          {col}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
-                </div>
+                  <option value="__custom__">+ Type custom college / university...</option>
+                </select>
               )}
             </div>
 

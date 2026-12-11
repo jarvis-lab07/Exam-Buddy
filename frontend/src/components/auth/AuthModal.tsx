@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
+import { ADD_NEW_COLLEGE_OPTION, ALL_REGIONAL_COLLEGES } from '@/lib/college-directory';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -30,42 +31,8 @@ interface AuthModalProps {
 }
 
 const INITIAL_COLLEGES = [
-  // Shirpur Colleges (Dhule District, Maharashtra)
-  "R. C. Patel Institute of Technology, Shirpur (RCPIT)",
-  "SVKM's NMIMS MPSTME University Campus, Shirpur",
-  "R. C. Patel Institute of Pharmaceutical Education & Research (RCPIPER), Shirpur",
-  "R. C. Patel Arts, Commerce & Science College, Shirpur",
-  "H. R. Patel Institute of Pharmaceutical Education & Research, Shirpur",
-  "SVKM's School of Pharmacy & Technology Management, Shirpur",
-  "Government Polytechnic, Shirpur",
-  "R. C. Patel Educational Complex & Polytechnic, Shirpur",
-
-  // Dhule City & District Colleges
-  "SSVPS's Bapu Saheb Shivajirao Deore College of Engineering, Dhule",
-  "SVKM's Institute of Technology, Dhule",
-  "Gangamai College of Engineering, Nagaon, Dhule",
-  "Government Polytechnic, Dhule",
-  "Jaihind Senior College & Institute of Technology, Dhule",
-  "Zulal Bhilajirao Patil (Z. B. Patil) College, Dhule",
-  "SSVPS's B.S.S.D. Polytechnic, Dhule",
-  "Government Medical College (GMC), Dhule",
-  "ACPM Medical College & Hospital, Dhule",
-  "Gangamai Institute of Pharmacy, Nagaon, Dhule",
-  "M. D. Palesha Commerce College, Dhule",
-  "K. V. T. R. Ayurveda College, Dhule",
-  "DBATU Affiliated Engineering Colleges (Dhule & Shirpur)",
-  "KBCNMU Affiliated Colleges (Dhule & Shirpur)",
-
-  // Other Major Institutes
-  "VJTI Mumbai",
-  "COEP Tech University, Pune",
-  "DBATU Lonere (Main Campus)",
-  "Sardar Patel Institute of Technology (SPIT), Mumbai",
-  "PICT Pune",
-  "IIT Bombay",
-  "VNIT Nagpur",
-  "Walchand College of Engineering, Sangli",
-  "➕ Add New College / University...",
+  ...ALL_REGIONAL_COLLEGES,
+  ADD_NEW_COLLEGE_OPTION,
 ];
 
 const POPULAR_DEPARTMENTS = [
