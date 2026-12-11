@@ -943,33 +943,48 @@ export async function upsertProfileToCloudDetailed(profile: {
       updated_at: new Date().toISOString(),
     };
 
-    // Attempt full upsert first (supports text semester + daily_goal_minutes)
+    // Attempt full upsert first (supports text semester + daily_goal_minutes + prn_number)
     const fullPayload: Record<string, unknown> = {
       ...basePayload,
       semester: profile.semester || '',
       daily_goal_minutes: profile.dailyGoal || 60,
+      prn_number: (profile.prnNumber || '').trim(),
     };
 
     let { error } = await supabase.from('profiles').upsert(fullPayload, { onConflict: 'id' });
 
-    // Retry with integer semester / without optional columns if live DB schema uses legacy types
+    // Layered fallback for older live DB schemas (integer semester and/or missing optional columns)
     if (error) {
-      const msg = (error.message || '').toLowerCase();
-      if (msg.includes('invalid input syntax for type integer') || error.code === '22P02') {
-        const retryInt = await supabase.from('profiles').upsert(
-          {
-            ...basePayload,
-            semester: extractSemesterInt(profile.semester),
-            daily_goal_minutes: profile.dailyGoal || 60,
-          },
-          { onConflict: 'id' }
-        );
-        error = retryInt.error;
+      let candidate: Record<string, unknown> = { ...fullPayload };
+      const isIntError = (err: any) => {
+        const m = (err?.message || '').toLowerCase();
+        return m.includes('invalid input syntax for type integer') || err?.code === '22P02';
+      };
+      const isMissingColError = (err: any) => {
+        const m = (err?.message || '').toLowerCase();
+        return m.includes('column') || m.includes('schema cache') || err?.code === 'PGRST204';
+      };
+
+      if (isIntError(error)) {
+        candidate = { ...candidate, semester: extractSemesterInt(profile.semester) };
+        ({ error } = await supabase.from('profiles').upsert(candidate, { onConflict: 'id' }));
       }
 
-      if (error && (error.message?.toLowerCase().includes('column') || error.code === 'PGRST204')) {
-        const retryBase = await supabase.from('profiles').upsert(basePayload, { onConflict: 'id' });
-        error = retryBase.error;
+      if (error && isMissingColError(error)) {
+        const withoutOptional: Record<string, unknown> = {
+          ...basePayload,
+          semester: candidate.semester ?? (profile.semester || ''),
+        };
+        ({ error } = await supabase.from('profiles').upsert(withoutOptional, { onConflict: 'id' }));
+
+        if (error && isIntError(error)) {
+          ({ error } = await supabase
+            .from('profiles')
+            .upsert({ ...basePayload, semester: extractSemesterInt(profile.semester) }, { onConflict: 'id' }));
+        }
+        if (error && isMissingColError(error)) {
+          ({ error } = await supabase.from('profiles').upsert(basePayload, { onConflict: 'id' }));
+        }
       }
     }
 
@@ -1132,8 +1147,9 @@ export async function syncGoogleUserToDatabase(user: any) {
       branch: cloudProfile?.branch || prev.branch || user.user_metadata?.branch || user.user_metadata?.department || '',
       department: cloudProfile?.department || cloudProfile?.branch || prev.department || user.user_metadata?.department || '',
       division: cloudProfile?.division || prev.division || user.user_metadata?.division || '',
-      year: cloudProfile?.year_or_semester || prev.year || user.user_metadata?.currentYear || '',
-      semester: cloudProfile?.semester || prev.semester || user.user_metadata?.semester || '',
+      year: cloudProfile?.year_or_semester || prev.year || user.user_metadata?.currentYear || user.user_metadata?.current_year || '',
+      semester: (cloudProfile?.semester ? String(cloudProfile.semester) : '') || prev.semester || user.user_metadata?.semester || '',
+      prnNumber: cloudProfile?.prn_number || prev.prnNumber || user.user_metadata?.prnNumber || user.user_metadata?.prn_number || '',
       dailyGoal: cloudProfile?.daily_goal_minutes || prev.dailyGoal || 60,
       streakDays: cloudProfile?.study_streak ?? prev.streakDays ?? 0,
       provider,
