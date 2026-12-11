@@ -3,7 +3,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import Link from "next/link";
 import { Unit } from "@/types";
-import { cn } from "@/lib/utils";
 import {
   Bot,
   Layers,
@@ -14,31 +13,44 @@ import {
   FileText,
   MoreHorizontal,
   Trash2,
-  GripVertical,
   Check,
   Award,
+  Pencil,
+  X,
 } from "lucide-react";
 import { ExamAnswerStructurerModal } from "./ExamAnswerStructurerModal";
 
 interface UnitListItemProps {
   unit: Unit;
   subjectId: string;
+  subjectTitle?: string;
   subjectColor: string;
   onRemove?: (subjectId: string, unitId: string) => void;
   onToggleStatus?: (subjectId: string, unitId: string) => void;
+  onUpdateUnit?: (subjectId: string, updatedUnit: Unit) => void;
 }
 
 export function UnitListItem({
   unit,
   subjectId,
+  subjectTitle,
   subjectColor,
   onRemove,
   onToggleStatus,
+  onUpdateUnit,
 }: UnitListItemProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [isStructurerOpen, setIsStructurerOpen] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState(unit.title);
+  const [editTopics, setEditTopics] = useState((unit.topics || []).join(", "));
   const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setEditTitle(unit.title);
+    setEditTopics((unit.topics || []).join(", "));
+  }, [unit.title, unit.topics]);
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
@@ -84,6 +96,21 @@ export function UnitListItem({
     setMenuOpen(false);
   };
 
+  const handleSaveEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onUpdateUnit || !editTitle.trim()) return;
+    const parsedTopics = editTopics
+      .split(",")
+      .map((t) => t.trim())
+      .filter(Boolean);
+    onUpdateUnit(subjectId, {
+      ...unit,
+      title: editTitle.trim(),
+      topics: parsedTopics,
+    });
+    setIsEditing(false);
+  };
+
   return (
     <div className="p-4 rounded-2xl bg-[var(--bg-card)] hover:bg-[var(--bg-elevated)] border border-[var(--border-card)] transition-all space-y-3 group shadow-xs">
       {/* Top Row: Unit Title & Status + Actions Menu */}
@@ -107,7 +134,7 @@ export function UnitListItem({
         <div className="flex items-center gap-2 shrink-0">
           {getStatusBadge(unit.status)}
 
-          {(onRemove || onToggleStatus) && (
+          {(onRemove || onToggleStatus || onUpdateUnit) && (
             <div className="relative" ref={menuRef}>
               <button
                 type="button"
@@ -120,6 +147,20 @@ export function UnitListItem({
 
               {menuOpen && (
                 <div className="absolute right-0 top-full mt-1 z-30 w-52 rounded-2xl border border-[var(--border-card)] bg-[var(--bg-surface)] backdrop-blur-xl shadow-2xl p-1.5 space-y-0.5 animate-[fadeIn_0.12s_ease-out]">
+                  {onUpdateUnit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsEditing(true);
+                        setMenuOpen(false);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-indigo-400 hover:bg-indigo-500/10 hover:text-indigo-300 transition-colors"
+                    >
+                      <Pencil className="w-3.5 h-3.5 text-indigo-400" />
+                      Edit Unit &amp; Topics
+                    </button>
+                  )}
+
                   {onToggleStatus && unit.status !== "mastered" && (
                     <button
                       type="button"
@@ -184,8 +225,50 @@ export function UnitListItem({
         </div>
       </div>
 
-      {/* Topics Tags Pills */}
-      {unit.topics && unit.topics.length > 0 && (
+      {/* Inline Unit Editor */}
+      {isEditing && onUpdateUnit ? (
+        <form onSubmit={handleSaveEdit} className="p-3 rounded-xl bg-[var(--input-bg)] border border-indigo-500/30 space-y-2.5">
+          <div className="space-y-1">
+            <label className="text-[11px] font-semibold text-[var(--text-secondary)]">Unit Title</label>
+            <input
+              type="text"
+              value={editTitle}
+              onChange={(e) => setEditTitle(e.target.value)}
+              className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg-card)] border border-[var(--border-card)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-indigo-500"
+              placeholder={`Unit ${unit.unitNumber}: ...`}
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-[11px] font-semibold text-[var(--text-secondary)]">
+              Topics (comma-separated)
+            </label>
+            <input
+              type="text"
+              value={editTopics}
+              onChange={(e) => setEditTopics(e.target.value)}
+              className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg-card)] border border-[var(--border-card)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-indigo-500"
+              placeholder="e.g. Symmetric Ciphers, AES, RSA, Digital Signatures"
+            />
+          </div>
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setIsEditing(false)}
+              className="px-3 py-1 rounded-lg text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center gap-1"
+            >
+              <X className="w-3 h-3" />
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold flex items-center gap-1"
+            >
+              <Check className="w-3 h-3" />
+              Save
+            </button>
+          </div>
+        </form>
+      ) : unit.topics && unit.topics.length > 0 ? (
         <div className="flex flex-wrap items-center gap-1.5 pt-1">
           {unit.topics.map((topic, index) => (
             <span
@@ -195,6 +278,10 @@ export function UnitListItem({
               {topic}
             </span>
           ))}
+        </div>
+      ) : (
+        <div className="pt-1 text-[11px] text-[var(--text-muted)]">
+          Upload Unit {unit.unitNumber} notes or syllabus to auto-populate unit name and topics.
         </div>
       )}
 
@@ -234,7 +321,7 @@ export function UnitListItem({
           </Link>
 
           <Link
-            href={`/flashcards?subject=${subjectId}&unit=${unit.unitNumber}`}
+            href={`/flashcards?filterSubject=${subjectId}`}
             className="px-2.5 py-1 rounded-lg bg-purple-600/15 hover:bg-purple-600/30 text-purple-700 dark:text-purple-300 border border-purple-500/30 text-xs font-medium flex items-center gap-1.5 transition-all"
           >
             <Layers className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
@@ -255,8 +342,9 @@ export function UnitListItem({
       <ExamAnswerStructurerModal
         isOpen={isStructurerOpen}
         onClose={() => setIsStructurerOpen(false)}
-        subjectTitle={subjectId}
-        unitTitle={`Unit ${unit.unitNumber}: ${unit.title}`}
+        subjectId={subjectId}
+        subjectTitle={subjectTitle || subjectId}
+        unitTitle={unit.title.startsWith(`Unit ${unit.unitNumber}`) ? unit.title : `Unit ${unit.unitNumber}: ${unit.title}`}
         topicTitle={unit.topics?.[0] || unit.title}
       />
     </div>

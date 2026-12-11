@@ -150,8 +150,8 @@ export function addUserSubject(newSubjectData: {
       {
         id: `${id}-u1`,
         unitNumber: 1,
-        title: "Unit 1: Core Concepts",
-        topics: ["Key Topics"],
+        title: "Unit 1: Syllabus Pending Upload",
+        topics: [],
         status: "not_started",
         progressPercentage: 0,
         notesCount: 0,
@@ -195,14 +195,14 @@ export function configureMy5Subjects(subjectNames: string[]): Subject[] {
         examDate: "TBD",
         totalUnits: 1,
         completedUnits: 0,
-        totalTopics: 1,
+        totalTopics: 0,
         masteredTopics: 0,
         units: [
           {
             id: `${id}-u1`,
             unitNumber: 1,
-            title: "Unit 1: Key Topics & Shortlist",
-            topics: ["Core Exam Topics"],
+            title: "Unit 1: Syllabus Pending Upload",
+            topics: [],
             status: "not_started",
             progressPercentage: 0,
             notesCount: 0,

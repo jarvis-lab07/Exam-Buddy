@@ -3,6 +3,8 @@ import { getStoredApiKeys } from '@/lib/ai-service';
 import { readScopedJson } from '@/lib/user-storage';
 import { chunkText } from '@/lib/rag-embeddings';
 import type { DocumentUploadItem } from '@/types';
+import { getUserSubjects } from '@/lib/subject-service';
+import { doesDocumentMatchSubject } from '@/lib/subject-unit-sync';
 
 export type ChatScope = 'scope1_unit' | 'scope2_multi_unit' | 'scope3_subject' | 'scope4_global';
 export type ExplanationLevel = 'simple' | 'medium' | 'exam';
@@ -44,9 +46,19 @@ function searchLocalDocumentChunks(
     const docs = readScopedJson<DocumentUploadItem[]>('exam_buddy_documents', []);
     if (!Array.isArray(docs) || docs.length === 0) return [];
 
+    const targetSubject = subjectId
+      ? getUserSubjects().find((s) => s.id === subjectId)
+      : undefined;
+
     const filteredDocs = docs.filter((d) => {
       if (!d.rawText || d.rawText.trim().length < 20) return false;
-      if (subjectId && d.subjectId && d.subjectId !== subjectId) return false;
+      if (subjectId) {
+        if (targetSubject) {
+          if (!doesDocumentMatchSubject(d, targetSubject)) return false;
+        } else if (d.subjectId !== subjectId) {
+          return false;
+        }
+      }
       if (unitIds && unitIds.length > 0 && d.unitTitle) {
         const titleLower = d.unitTitle.toLowerCase();
         if (!unitIds.some((u) => titleLower.includes(u.toLowerCase()))) return false;

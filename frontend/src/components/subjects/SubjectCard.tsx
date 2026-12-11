@@ -391,6 +391,7 @@ export function SubjectCard({
                 key={unit.id}
                 unit={unit}
                 subjectId={subject.id}
+                subjectTitle={subject.title || subject.name}
                 subjectColor={subjectColor}
                 onRemove={onRemoveUnit}
                 onToggleStatus={onToggleUnitStatus}
@@ -404,14 +405,17 @@ export function SubjectCard({
       <PyqFrequencyModal
         isOpen={isPyqOpen}
         onClose={() => setIsPyqOpen(false)}
+        subjectId={subject.id}
         subjectCode={subject.code}
         subjectTitle={subject.title || subject.name}
+        subjectUnits={units}
       />
 
       {/* 5/10-Mark Answer Structurer & Formula Sheet Modal */}
       <ExamAnswerStructurerModal
         isOpen={isStructurerOpen}
         onClose={() => setIsStructurerOpen(false)}
+        subjectId={subject.id}
         subjectTitle={subject.title || subject.name}
         unitTitle={units[0]?.title || "Unit 1: Core Fundamentals"}
         topicTitle={units[0]?.topics?.[0] || `${subject.title || subject.name} Key Concept`}

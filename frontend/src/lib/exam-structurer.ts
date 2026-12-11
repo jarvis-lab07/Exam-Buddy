@@ -24,105 +24,142 @@ export interface UnitFormulaSheet {
   keyTheorems: { name: string; statement: string; condition: string }[];
 }
 
+function extractContextSnippets(ragContext?: string, maxLines: number = 6): string[] {
+  if (!ragContext) return [];
+  return ragContext
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^[\s•\-\*\d.)\]]+/, '').trim())
+    .filter((l) => l.length >= 18 && l.length <= 180 && !l.startsWith('[From') && !l.startsWith('[Doc'))
+    .slice(0, maxLines);
+}
+
 /**
  * Formats academic topics into 5/10-Mark University Exam Answers
+ * grounded in the current subject, unit, and retrieved RAG context.
  */
 export function generateStructuredAnswer(
   topic: string,
-  marks: 5 | 10 = 10
+  marks: 5 | 10 = 10,
+  options?: {
+    subjectTitle?: string;
+    unitTitle?: string;
+    ragContext?: string;
+  }
 ): StructuredAnswer {
   const is5Mark = marks === 5;
+  const subjectLabel = options?.subjectTitle || 'the course';
+  const unitLabel = options?.unitTitle || 'the syllabus unit';
+  const snippets = extractContextSnippets(options?.ragContext, 4);
+
+  const definition =
+    snippets[0]
+      ? `${topic} (in ${subjectLabel}): ${snippets[0]}`
+      : `${topic} is a core concept in ${subjectLabel} (${unitLabel}) essential for understanding system behavior, theoretical foundations, and practical exam problem-solving.`;
+
+  const coreConcepts =
+    snippets.length > 1
+      ? snippets.slice(0, 3).map((s, idx) => ({
+          title: `${idx + 1}. Key Syllabus Principle`,
+          detail: s,
+        }))
+      : [
+          {
+            title: '1. Core Definition & Scope',
+            detail: `Defines the foundational rules, components, and operational boundaries of ${topic} within ${unitLabel}.`,
+          },
+          {
+            title: '2. Architecture & Execution Flow',
+            detail: `Explains how inputs, states, or protocols interact step-by-step in ${topic} (${is5Mark ? 'concise 5-mark overview' : 'detailed 10-mark breakdown'}).`,
+          },
+          {
+            title: '3. Practical Application & Exam Context',
+            detail: `Connects ${topic} to real-world ${subjectLabel} scenarios and university examination questions.`,
+          },
+        ];
 
   return {
     title: topic,
     marks,
-    definition: `${topic} is a fundamental concept in computing and engineering designed to optimize resource access, ensure data integrity, and guarantee algorithmic time complexity bounds under dynamic workloads.`,
-    coreConcepts: [
-      {
-        title: '1. Foundational Invariant Property',
-        detail: 'Maintains balance parameters and invariant structural properties to guarantee log-time operations during insertion, deletion, and search.',
-      },
-      {
-        title: '2. Algorithmic Complexity Bounds',
-        detail: `Best Case: O(1) or O(log N). Worst Case: ${is5Mark ? 'O(log N)' : 'O(log N) with tight constant factor guarantees'}. Space Complexity: O(N).`,
-      },
-      {
-        title: '3. State & Rotation Transitions',
-        detail: 'Executes single or double rotations (LL, RR, LR, RL) upon detecting height imbalance factor deviations > 1.',
-      },
-    ],
+    definition,
+    coreConcepts,
     workingMechanism: [
-      'Step 1: Traverse tree recursively to identify target node or insertion point.',
-      'Step 2: Update balance factors iteratively up to the root node.',
-      'Step 3: Trigger appropriate tree rotation (Left-Rotate or Right-Rotate) if imbalance occurs.',
-      'Step 4: Return updated sub-tree root reference.',
+      `Step 1: Identify the primary components and prerequisites of ${topic} in ${subjectLabel}.`,
+      `Step 2: Apply the core rules, protocol, or analytical procedure step-by-step.`,
+      `Step 3: Verify boundary conditions, trade-offs, and expected output behavior.`,
+      `Step 4: Conclude with a real-world ${subjectLabel} example or block diagram.`,
     ],
     advantages: [
-      'Guaranteed upper bound O(log N) time complexity for lookup.',
-      'Self-balancing dynamic structure suitable for frequent lookup queries.',
+      `Provides a structured, reliable framework for addressing ${topic} problems in ${subjectLabel}.`,
+      `Improves clarity and systematic analysis in university theory and case-study questions.`,
     ],
     disadvantages: [
-      'Higher constant factors during rotations compared to Standard BST.',
-      'Additional memory required per node for balance factors or color bits.',
+      `May introduce implementation or operational overhead when applied without tuning constraints.`,
+      `Requires careful handling of edge cases and assumptions under practical workloads.`,
     ],
-    formulaSummary: 'Balance Factor = Height(Left Subtree) - Height(Right Subtree) ∈ {-1, 0, +1}',
-    examTip: 'In 10-mark answers, always draw the sub-tree rotation diagram before listing the step-by-step pseudo-code!',
+    formulaSummary: `Key Summary (${topic}): Definition -> Core Mechanism -> Trade-offs -> ${subjectLabel} Application`,
+    examTip: is5Mark
+      ? `For 5-mark answers on ${topic}, keep your definition crisp (2-3 lines), draw a quick block diagram, and list 3 bulleted points.`
+      : `For 10-mark answers on ${topic}, start with a formal definition, include an architecture/flow diagram, walk through step-by-step mechanics, and close with pros/cons!`,
   };
 }
 
 /**
  * Generates 1-Page Printable Formula & Theorem Sheets for any Unit
+ * grounded in the unit's subject and retrieved RAG context.
  */
 export function generateUnitFormulaSheet(
   subjectName: string,
   unitTitle: string,
-  unitNumber: number
+  unitNumber: number,
+  ragContext?: string
 ): UnitFormulaSheet {
+  const snippets = extractContextSnippets(ragContext, 6);
+
+  const keyDefinitions =
+    snippets.length > 0
+      ? snippets.slice(0, 3).map((s, idx) => {
+          const parts = s.split(/[:\-–]/);
+          if (parts.length >= 2 && parts[0].trim().length >= 3 && parts[0].trim().length <= 45) {
+            return {
+              term: parts[0].trim(),
+              definition: parts.slice(1).join(':').trim(),
+            };
+          }
+          return {
+            term: `${unitTitle} Concept ${idx + 1}`,
+            definition: s,
+          };
+        })
+      : [
+          {
+            term: unitTitle,
+            definition: `Core definitions, mechanisms, and exam principles for ${subjectName} — ${unitTitle}.`,
+          },
+          {
+            term: 'Primary Syllabus Objective',
+            definition: `Configure an AI key in AI Manager or upload unit notes to auto-populate exact equations and definitions for ${unitTitle}.`,
+          },
+        ];
+
   return {
     subjectName,
     unitTitle,
     unitNumber,
-    keyDefinitions: [
-      {
-        term: 'Time Complexity T(N)',
-        definition: 'The asymptotic upper bound on runtime execution steps as input size N grows to infinity.',
-      },
-      {
-        term: 'Balance Factor (BF)',
-        definition: 'The difference between the height of the left sub-tree and the right sub-tree of a binary tree node.',
-      },
-      {
-        term: 'CIA Triad',
-        definition: 'Confidentiality (encryption), Integrity (hashing), and Availability (uptime & redundancy).',
-      },
-    ],
+    keyDefinitions,
     coreFormulas: [
       {
-        name: 'AVL Max Height Guarantee',
-        formula: 'H_{max} < 1.44 \\cdot \\log_2(N + 2)',
-        variables: 'H = Max tree height, N = Total node count',
-      },
-      {
-        name: 'Shannon Entropy Calculation',
-        formula: 'H(X) = - \\sum_{i=1}^{n} P(x_i) \\log_2 P(x_i)',
-        variables: 'P(x_i) = Probability of message symbol x_i',
-      },
-      {
-        name: 'RSA Key Generation Modulus',
-        formula: 'n = p \\cdot q, \\quad \\phi(n) = (p-1)(q-1)',
-        variables: 'p, q = Distinct prime numbers',
+        name: `${subjectName} — ${unitTitle} Reference`,
+        formula: snippets[0] ? snippets[0].slice(0, 80) : `${unitTitle} Key Relationship`,
+        variables: `Grounded in ${subjectName} (${unitTitle}) study context`,
       },
     ],
     keyTheorems: [
       {
-        name: 'Master Theorem for Divide-and-Conquer',
-        statement: 'T(N) = aT(N/b) + f(N). Compares N^{\\log_b a} with f(N) to determine recursion tree bounds.',
-        condition: 'Requires a >= 1, b > 1, and f(N) asymptotically positive.',
-      },
-      {
-        name: 'Euler Totient Theorem',
-        statement: 'a^{\\phi(n)} \\equiv 1 \\pmod n \\quad \\text{when } \\gcd(a, n) = 1.',
-        condition: 'Foundation for RSA public-key cryptographic exponent decryption.',
+        name: `${unitTitle} Core Principle`,
+        statement:
+          snippets[1] ||
+          `Review the foundational rules, models, and theorems covered in ${unitTitle} of ${subjectName}.`,
+        condition: `Connect your AI provider in AI Manager for AI-extracted formulas and proofs from your uploaded ${subjectName} notes.`,
       },
     ],
   };

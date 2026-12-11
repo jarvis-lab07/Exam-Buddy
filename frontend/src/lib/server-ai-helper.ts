@@ -11,6 +11,7 @@ export type ServerAIProvider = 'gemini' | 'groq' | 'openai' | 'anthropic' | 'oll
 export interface ServerAICompletionRequest {
   provider?: ServerAIProvider;
   apiKeys?: string[];
+  providerKeys?: Partial<Record<ServerAIProvider, string[]>>;
   model?: string;
   systemPrompt: string;
   userPrompt: string;
@@ -234,10 +235,16 @@ export async function completeWithServerAI(
   );
 
   for (const prov of order) {
-    const clientKeys =
+    const perProviderKeys = Array.isArray(req.providerKeys?.[prov])
+      ? req.providerKeys![prov]!
+      : [];
+    const primaryKeys =
       prov === (req.provider || 'gemini') && Array.isArray(req.apiKeys)
-        ? req.apiKeys.filter((k) => isUsableApiKey(k)).map((k) => k.trim())
+        ? req.apiKeys
         : [];
+    const clientKeys = [...primaryKeys, ...perProviderKeys]
+      .filter((k) => isUsableApiKey(k))
+      .map((k) => k.trim());
     const keys = Array.from(new Set([...clientKeys, ...getEnvKeys(prov)]));
 
     if (prov === 'gemini' && keys.length > 0) {
