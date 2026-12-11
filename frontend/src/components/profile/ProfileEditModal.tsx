@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   User,
   GraduationCap,
@@ -99,9 +99,18 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveStatusMsg, setSaveStatusMsg] = useState<string | null>(null);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+    // Only initialize form fields on closed -> open transition so parent re-renders
+    // or background cohort refreshes never wipe in-progress user edits.
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
+
     const { semester, year } = normalizeSemesterAndYear(user.semester, user.year);
     const dept = user.branch || user.department || "";
     setFormData({
@@ -226,38 +235,40 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
     };
 
     setIsSaving(true);
-    onSave(cleanProfile);
 
     try {
       localStorage.setItem("exam_buddy_user_profile", JSON.stringify(cleanProfile));
       localStorage.setItem("exambuddy_cohort_user", JSON.stringify(cleanProfile));
-      window.dispatchEvent(new Event("exambuddy-profile-updated"));
     } catch (err) {
       console.error(err);
     }
 
     if (isConfigured && authUser && authUser.id !== "demo-user-id") {
       try {
-        const supabase = createClient();
-        await supabase.auth.updateUser({
-          data: {
-            full_name: cleanProfile.name,
-            name: cleanProfile.name,
-            college: cleanProfile.college,
-            department: cleanProfile.branch,
-            branch: cleanProfile.branch,
-            division: cleanProfile.division,
-            currentYear: cleanProfile.year,
-            semester: cleanProfile.semester,
-            prnNumber: cleanProfile.prnNumber,
-          },
-        });
-
         const cloudRes = await upsertProfileToCloudDetailed(cleanProfile);
         if (!cloudRes.ok) {
           setIsSaving(false);
           setSaveError(`Saved locally, but cloud sync failed: ${cloudRes.error || "Check Supabase schema/connection."}`);
           return;
+        }
+
+        const supabase = createClient();
+        try {
+          await supabase.auth.updateUser({
+            data: {
+              full_name: cleanProfile.name,
+              name: cleanProfile.name,
+              college: cleanProfile.college,
+              department: cleanProfile.branch,
+              branch: cleanProfile.branch,
+              division: cleanProfile.division,
+              currentYear: cleanProfile.year,
+              semester: cleanProfile.semester,
+              prnNumber: cleanProfile.prnNumber,
+            },
+          });
+        } catch (authMetaErr) {
+          console.warn("[Profile Auth Metadata Sync Notice]", authMetaErr);
         }
 
         if (autoConnectClassmates && cloudRes.cohortKey) {
@@ -273,9 +284,6 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
         } else {
           setSaveStatusMsg("Profile saved to cloud!");
         }
-
-        window.dispatchEvent(new Event("exambuddy-profile-updated"));
-        window.dispatchEvent(new Event("exambuddy-cohort-updated"));
       } catch (err: any) {
         console.error("[Profile Supabase Sync Error]", err);
         setIsSaving(false);
@@ -283,6 +291,10 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
         return;
       }
     }
+
+    onSave(cleanProfile);
+    window.dispatchEvent(new Event("exambuddy-profile-updated"));
+    window.dispatchEvent(new Event("exambuddy-cohort-updated"));
 
     setIsSaving(false);
     setTimeout(() => {

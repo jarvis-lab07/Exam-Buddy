@@ -407,7 +407,8 @@ export function CohortHub() {
       division: myProfile?.division || '',
       year: myProfile?.year || '',
       semester: myProfile?.semester || '',
-      dailyGoal: 60,
+      prnNumber: myProfile?.prnNumber || '',
+      dailyGoal: myProfile?.dailyGoal || 60,
       activeCohort: [myProfile?.college, myProfile?.branch, myProfile?.division].filter(Boolean).join(' · '),
     };
   }, [myProfile, user]);

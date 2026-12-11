@@ -13,6 +13,8 @@ export interface RegisteredStudentProfile {
   division: string;
   year: string;
   semester: string;
+  prnNumber?: string;
+  dailyGoal?: number;
   cohortKey: string;
   streakDays: number;
   quizAccuracy: number;
@@ -120,7 +122,9 @@ function mapProfileRow(row: any): RegisteredStudentProfile {
     branch,
     division,
     year,
-    semester: row.semester || '',
+    semester: row.semester ? String(row.semester) : '',
+    prnNumber: row.prn_number || undefined,
+    dailyGoal: row.daily_goal_minutes ? Number(row.daily_goal_minutes) : undefined,
     cohortKey,
     streakDays: Number(row.study_streak || 0),
     quizAccuracy: Number(row.quiz_accuracy || 0),
@@ -993,6 +997,8 @@ export async function fetchUnreadMessageCounts(): Promise<Record<string, number>
 }
 
 export interface CohortDirectoryItem {
+  prnNumber?: string;
+  dailyGoal?: number;
   cohortKey: string;
   college: string;
   branch: string;
