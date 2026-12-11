@@ -1,4 +1,8 @@
 import { getScopedKey } from "@/lib/user-storage";
+import {
+  fetchLectureWorkspacesFromCloud,
+  upsertLectureWorkspaceToCloud,
+} from "@/lib/db-service";
 
 export interface TimestampBookmark {
   id: string;
@@ -112,9 +116,34 @@ export function saveWorkspace(data: LectureWorkspaceData): void {
       updated.unshift({ ...data, updatedAt: new Date().toISOString() });
     }
     localStorage.setItem(getScopedKey(STORAGE_KEY_WORKSPACES), JSON.stringify(updated));
+    void upsertLectureWorkspaceToCloud(data);
   } catch (e) {
     console.error("Failed to save lecture workspace:", e);
   }
+}
+
+export async function syncLectureWorkspacesWithCloud(): Promise<LectureWorkspaceData[]> {
+  const local = getStoredWorkspaces();
+  const cloud = await fetchLectureWorkspacesFromCloud();
+  if (cloud === null) return local;
+
+  const mergedMap = new Map<string, LectureWorkspaceData>();
+  for (const ws of cloud) {
+    mergedMap.set(ws.videoId, ws as LectureWorkspaceData);
+  }
+  for (const ws of local) {
+    const existing = mergedMap.get(ws.videoId);
+    if (!existing || new Date(ws.updatedAt).getTime() > new Date(existing.updatedAt).getTime()) {
+      mergedMap.set(ws.videoId, ws);
+    }
+  }
+  const merged = Array.from(mergedMap.values()).sort(
+    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+  );
+  if (typeof window !== "undefined") {
+    localStorage.setItem(getScopedKey(STORAGE_KEY_WORKSPACES), JSON.stringify(merged));
+  }
+  return merged;
 }
 
 export function getWorkspaceByVideoId(videoId: string): LectureWorkspaceData | null {

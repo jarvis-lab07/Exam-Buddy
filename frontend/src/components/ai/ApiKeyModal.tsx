@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   Key,
   X,
@@ -75,6 +75,33 @@ export function ApiKeyModal({ isOpen, onClose, onKeysUpdated, initialProvider }:
   const [cloudModel, setCloudModel] = useState<string>("");
   const [isCustomModel, setIsCustomModel] = useState<boolean>(false);
 
+  const updateKeysStatus = useCallback(() => {
+    const keys = getAllStoredKeys();
+    setHasKeys({
+      gemini: Boolean(keys.gemini),
+      groq: Boolean(keys.groq),
+      openai: Boolean(keys.openai),
+      ollama: Boolean(keys.ollama),
+      anthropic: Boolean((keys as Record<string, string | undefined>).anthropic),
+    });
+  }, []);
+
+  const loadProviderKey = useCallback((provider: AIProvider) => {
+    if (provider === "ollama") {
+      setCurrentKey(getOllamaEndpoint());
+      setMultiKeys([]);
+    } else {
+      const keys = getStoredApiKeys(provider);
+      setMultiKeys(keys);
+      setCurrentKey("");
+    }
+    const model = getSelectedModel(provider);
+    setCloudModel(model);
+    const popularModels = AI_PROVIDERS[provider].popularModels;
+    setIsCustomModel(popularModels.length > 0 && !popularModels.includes(model));
+    setValidationResult({ status: "idle" });
+  }, []);
+
   useEffect(() => {
     if (!isOpen) return;
     const active = getActiveProvider();
@@ -84,38 +111,9 @@ export function ApiKeyModal({ isOpen, onClose, onKeysUpdated, initialProvider }:
     loadProviderKey(target);
     updateKeysStatus();
 
-    // Load Ollama state
     setOllamaEndpointState(getOllamaEndpoint());
     setOllamaModelState(getOllamaModel());
-  }, [isOpen, initialProvider]);
-
-  const updateKeysStatus = () => {
-    const keys = getAllStoredKeys();
-    setHasKeys({
-      gemini: Boolean(keys.gemini),
-      groq: Boolean(keys.groq),
-      openai: Boolean(keys.openai),
-      ollama: Boolean(keys.ollama),
-      anthropic: Boolean((keys as any).anthropic),
-    });
-  };
-
-  const loadProviderKey = (provider: AIProvider) => {
-    if (provider === "ollama") {
-      setCurrentKey(getOllamaEndpoint());
-      setMultiKeys([]);
-    } else {
-      const keys = getStoredApiKeys(provider);
-      setMultiKeys(keys);
-      setCurrentKey(""); // new key input starts empty
-    }
-    // Load selected model for this provider
-    const model = getSelectedModel(provider);
-    setCloudModel(model);
-    const popularModels = AI_PROVIDERS[provider].popularModels;
-    setIsCustomModel(popularModels.length > 0 && !popularModels.includes(model));
-    setValidationResult({ status: "idle" });
-  };
+  }, [isOpen, initialProvider, loadProviderKey, updateKeysStatus]);
 
   const handleAddKey = () => {
     const trimmed = currentKey.trim();

@@ -12,7 +12,9 @@ import {
 } from "lucide-react";
 import { getUserSubjects } from "@/lib/subject-service";
 import { Flashcard, Subject } from "@/types";
-import { executeAISearch } from "@/lib/ai-service";
+import { aiGateway } from "@/lib/ai-gateway";
+import { retrieveRagContext } from "@/lib/rag-service";
+import { extractJsonFromAiText } from "@/lib/server-ai-helper";
 
 interface AiFlashcardModalProps {
   isOpen: boolean;
@@ -50,66 +52,108 @@ export function AiFlashcardModal({ isOpen, onClose, onCardsGenerated }: AiFlashc
     setIsLoading(true);
 
     try {
-      // Use active AI provider or smart generator
-      const prompt = `Generate ${cardCount} exam-targeted flashcards for ${selectedSubject.name} on the topic: "${topic}". Provide clear questions, complete answers, and key formulas or viva tips.`;
+      const ragMatches = await retrieveRagContext(topic, "scope3_subject", selectedSubject.id);
+      const ragContext = ragMatches.map((m) => m.content).join("\n\n");
 
-      // Try AI service
-      await executeAISearch({
-        query: prompt,
-        scopeId: selectedSubject.id,
-        scopeTitle: selectedSubject.name,
+      const aiRes = await aiGateway.execute({
+        feature: "flashcards",
+        messages: [
+          {
+            role: "system",
+            content:
+              'You are an academic flashcard generator. Output ONLY a valid JSON array of flashcards with no markdown wrapper. Schema: [{"question":"...","answer":"...","formula":"optional formula","examTip":"optional tip","difficulty":"easy|medium|hard"}]',
+          },
+          {
+            role: "user",
+            content: `Generate exactly ${cardCount} high-yield exam flashcards for "${selectedSubject.name}" on the topic "${topic}".\n\nStudy Context:\n${ragContext.slice(0, 3000)}`,
+          },
+        ],
       });
 
-      // Format created cards
-      const newCards: Flashcard[] = [
-        {
-          id: `ai-card-${Date.now()}-1`,
-          subjectId: selectedSubject.id,
-          subjectName: selectedSubject.name,
-          subjectCode: selectedSubject.code,
-          subjectColor: selectedSubject.color,
-          unitTitle: topic,
-          question: `What is the core definition and fundamental theorem behind ${topic}?`,
-          answer: `In university examinations, ${topic} is evaluated on its primary formal mechanism. Key criteria include invariant preservation, state transitions, and boundary condition guarantees.`,
-          examTip: "Ensure you state the asymptotic runtime and space complexity in the first sentence.",
-          difficulty: "medium",
-          deckType: "high-yield",
-          masteryStatus: "new",
-          reviewIntervalDays: 1,
-        },
-        {
-          id: `ai-card-${Date.now()}-2`,
-          subjectId: selectedSubject.id,
-          subjectName: selectedSubject.name,
-          subjectCode: selectedSubject.code,
-          subjectColor: selectedSubject.color,
-          unitTitle: topic,
-          question: `What is the worst-case failure mode or counterexample in ${topic}?`,
-          answer: `The worst case arises when degenerate input triggers maximum traversal/recursion depth. For optimal performance, balancing or re-indexing heuristics are applied to bound operations to logarithmic time.`,
-          formula: "Worst-Case Time: O(n log n) | Auxiliary Space: O(1)",
-          examTip: "Draw a small 3-node counterexample diagram to secure full marks.",
-          difficulty: "hard",
-          deckType: "high-yield",
-          masteryStatus: "new",
-          reviewIntervalDays: 1,
-        },
-      ];
+      const parsed = aiRes.text
+        ? extractJsonFromAiText<
+            Array<{
+              question?: string;
+              answer?: string;
+              formula?: string;
+              examTip?: string;
+              difficulty?: "easy" | "medium" | "hard";
+            }>
+          >(aiRes.text)
+        : null;
 
-      if (cardCount >= 3) {
-        newCards.push({
-          id: `ai-card-${Date.now()}-3`,
-          subjectId: selectedSubject.id,
-          subjectName: selectedSubject.name,
-          subjectCode: selectedSubject.code,
-          subjectColor: selectedSubject.color,
-          unitTitle: topic,
-          question: `How does ${topic} compare with its main alternative in practical systems?`,
-          answer: `${topic} prioritizes predictable latency and lower memory overhead, whereas alternative naive approaches suffer from excessive cache misses and synchronization contention.`,
-          difficulty: "easy",
-          deckType: "high-yield",
-          masteryStatus: "new",
-          reviewIntervalDays: 1,
-        });
+      let newCards: Flashcard[] = [];
+
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        newCards = parsed
+          .filter((item) => item?.question && item?.answer)
+          .slice(0, cardCount)
+          .map((item, idx) => ({
+            id: `ai-card-${Date.now()}-${idx + 1}`,
+            subjectId: selectedSubject.id,
+            subjectName: selectedSubject.name,
+            subjectCode: selectedSubject.code,
+            subjectColor: selectedSubject.color,
+            unitTitle: topic,
+            question: String(item.question),
+            answer: String(item.answer),
+            formula: item.formula ? String(item.formula) : undefined,
+            examTip: item.examTip ? String(item.examTip) : undefined,
+            difficulty:
+              item.difficulty === "easy" || item.difficulty === "hard" ? item.difficulty : "medium",
+            deckType: "high-yield",
+            masteryStatus: "new",
+            reviewIntervalDays: 1,
+          }));
+      }
+
+      // Dynamic count-accurate fallback if AI output was unavailable or unparseable
+      if (newCards.length === 0) {
+        const templates = [
+          {
+            q: `Define ${topic} and state its primary purpose in ${selectedSubject.name}.`,
+            a: `${topic} provides a formal framework in ${selectedSubject.name} for solving core structural and analytical problems with predictable complexity bounds.`,
+            difficulty: "easy" as const,
+          },
+          {
+            q: `What are the core steps or invariant properties of ${topic}?`,
+            a: `Key workflow: (1) Identify input constraints, (2) Apply core ${topic} rules/equations, (3) Verify boundary and termination invariants.`,
+            difficulty: "medium" as const,
+          },
+          {
+            q: `What is a common worst-case edge condition or pitfall in ${topic}?`,
+            a: `Degenerate or boundary inputs can degrade performance or violate assumptions unless preconditions are explicitly checked.`,
+            difficulty: "hard" as const,
+          },
+          {
+            q: `How does ${topic} compare against alternative approaches in ${selectedSubject.name}?`,
+            a: `${topic} trades off implementation complexity or memory overhead for tighter correctness and performance guarantees.`,
+            difficulty: "medium" as const,
+          },
+          {
+            q: `Write a 5-mark exam outline for explaining ${topic}.`,
+            a: `1. Formal Definition -> 2. Architecture / Diagram -> 3. Step-by-Step Mechanism -> 4. Complexity / Formula -> 5. Real-world Applications.`,
+            difficulty: "medium" as const,
+          },
+        ];
+
+        for (let i = 0; i < cardCount; i++) {
+          const tpl = templates[i % templates.length];
+          newCards.push({
+            id: `ai-card-${Date.now()}-${i + 1}`,
+            subjectId: selectedSubject.id,
+            subjectName: selectedSubject.name,
+            subjectCode: selectedSubject.code,
+            subjectColor: selectedSubject.color,
+            unitTitle: topic,
+            question: i >= templates.length ? `[Part ${i + 1}] ${tpl.q}` : tpl.q,
+            answer: tpl.a,
+            difficulty: tpl.difficulty,
+            deckType: "high-yield",
+            masteryStatus: "new",
+            reviewIntervalDays: 1,
+          });
+        }
       }
 
       onCardsGenerated(newCards);

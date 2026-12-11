@@ -1,8 +1,13 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { X, Award, CheckCircle2, XCircle, RotateCcw, Sparkles, BookOpen, AlertTriangle } from 'lucide-react';
 import { QuizQuestion } from '@/app/api/generate-quiz/route';
+import { getActiveProvider, getStoredApiKeys, getSelectedModel, getOllamaEndpoint, getOllamaModel } from '@/lib/ai-service';
+import { retrieveRagContext } from '@/lib/rag-service';
+import { recordQuizResultToCloud, upsertMistakesToCloud, upsertFlashcardsToCloud } from '@/lib/db-service';
+import { readScopedJson, writeScopedJson } from '@/lib/user-storage';
+import { Flashcard } from '@/types';
 
 interface QuizModalProps {
   isOpen: boolean;
@@ -19,27 +24,39 @@ export function QuizModal({ isOpen, onClose, subjectTitle = 'Data Structures' }:
   const [mistakes, setMistakes] = useState<QuizQuestion[]>([]);
   const [loading, setLoading] = useState(true);
   const [isCompleted, setIsCompleted] = useState(false);
+  const [selectedAnswers, setSelectedAnswers] = useState<Record<number, number>>({});
 
-  useEffect(() => {
-    if (isOpen) {
-      fetchQuiz();
-    }
-  }, [isOpen]);
-
-  const fetchQuiz = async () => {
+  const fetchQuiz = useCallback(async () => {
     setLoading(true);
     setIsCompleted(false);
     setCurrentIndex(0);
     setScore(0);
     setMistakes([]);
+    setSelectedAnswers({});
     setSelectedOption(null);
     setIsAnswered(false);
 
     try {
+      const provider = getActiveProvider();
+      const apiKeys = getStoredApiKeys(provider);
+      const model = getSelectedModel(provider);
+      const ragMatches = await retrieveRagContext(subjectTitle, 'scope3_subject');
+      const ragContext = ragMatches.map((m) => m.content).join('\n\n');
+
       const res = await fetch('/api/generate-quiz', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ subjectName: subjectTitle }),
+        body: JSON.stringify({
+          subjectName: subjectTitle,
+          topic: subjectTitle,
+          count: 5,
+          provider,
+          apiKeys,
+          model,
+          ragContext,
+          ollamaEndpoint: getOllamaEndpoint(),
+          ollamaModel: getOllamaModel(),
+        }),
       });
       const data = await res.json();
       if (data.questions) {
@@ -50,7 +67,13 @@ export function QuizModal({ isOpen, onClose, subjectTitle = 'Data Structures' }:
     } finally {
       setLoading(false);
     }
-  };
+  }, [subjectTitle]);
+
+  useEffect(() => {
+    if (isOpen) {
+      void fetchQuiz();
+    }
+  }, [isOpen, fetchQuiz]);
 
   if (!isOpen) return null;
 
@@ -60,6 +83,7 @@ export function QuizModal({ isOpen, onClose, subjectTitle = 'Data Structures' }:
     if (isAnswered) return;
     setSelectedOption(index);
     setIsAnswered(true);
+    setSelectedAnswers((prev) => ({ ...prev, [currentIndex]: index }));
 
     if (index === currentQ.correctIndex) {
       setScore((s) => s + 1);
@@ -75,6 +99,57 @@ export function QuizModal({ isOpen, onClose, subjectTitle = 'Data Structures' }:
       setIsAnswered(false);
     } else {
       setIsCompleted(true);
+      // Persist quiz score & mistakes to Supabase + localStorage
+      void recordQuizResultToCloud({
+        title: `${subjectTitle} Practice Quiz`,
+        score,
+        totalQuestions: questions.length,
+      });
+
+      if (mistakes.length > 0) {
+        const mistakeEntries = mistakes.map((q, idx) => {
+          const qIdx = questions.findIndex((item) => item.id === q.id);
+          const chosenIdx = qIdx >= 0 ? selectedAnswers[qIdx] : undefined;
+          const wrongText =
+            typeof chosenIdx === 'number' && q.options[chosenIdx]
+              ? q.options[chosenIdx]
+              : 'Incorrect option';
+          return {
+            id: `mistake-quiz-${Date.now()}-${idx}`,
+            subjectCode: subjectTitle.slice(0, 12).toUpperCase(),
+            topicName: q.topicTag || subjectTitle,
+            question: q.question,
+            userWrongAnswer: wrongText,
+            correctAnswer: q.options[q.correctIndex] || '',
+            explanation: q.explanation,
+            loggedAt: 'Just now',
+            reviewed: false,
+          };
+        });
+
+        const existingLogs = readScopedJson<typeof mistakeEntries>('exam_buddy_mistakes_log', []);
+        writeScopedJson('exam_buddy_mistakes_log', [...mistakeEntries, ...existingLogs]);
+        void upsertMistakesToCloud(mistakeEntries);
+
+        const mistakeCards: Flashcard[] = mistakeEntries.map((m, idx) => ({
+          id: `mistake-fc-${Date.now()}-${idx}`,
+          subjectId: 'all-viva',
+          subjectName: subjectTitle,
+          subjectCode: m.subjectCode,
+          subjectColor: '#EF4444',
+          unitTitle: m.topicName,
+          question: `[Quiz Mistake] ${m.question}`,
+          answer: `**Your Answer:** ${m.userWrongAnswer}\n\n**Correct Answer:** ${m.correctAnswer}\n\n**Explanation:** ${m.explanation}`,
+          deckType: 'mistake-notebook',
+          difficulty: 'medium',
+          masteryStatus: 'learning',
+          reviewIntervalDays: 1,
+        }));
+        const existingCards = readScopedJson<Flashcard[]>('exam_buddy_flashcards', []);
+        writeScopedJson('exam_buddy_flashcards', [...mistakeCards, ...existingCards]);
+        window.dispatchEvent(new Event('exam_buddy_flashcards_updated'));
+        void upsertFlashcardsToCloud(mistakeCards);
+      }
     }
   };
 

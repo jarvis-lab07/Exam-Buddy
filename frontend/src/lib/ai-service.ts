@@ -8,6 +8,7 @@ import {
   buildModelsToTry,
   isModelUnavailableStatus,
 } from "@/lib/ai-model-fallbacks";
+import { encryptApiKeysAes256, decryptApiKeysAes256 } from "@/lib/crypto-keys";
 
 export type AIProvider = "gemini" | "groq" | "openai" | "ollama" | "anthropic";
 
@@ -113,25 +114,78 @@ const MULTI_KEY_STORAGE: Record<AIProvider, string> = {
   anthropic: "exambuddy_keys_anthropic",
 };
 
+const ENCRYPTED_KEY_STORAGE: Record<AIProvider, string> = {
+  gemini: "exambuddy_keys_gemini_enc",
+  groq: "exambuddy_keys_groq_enc",
+  openai: "exambuddy_keys_openai_enc",
+  ollama: "exambuddy_keys_ollama_enc",
+  anthropic: "exambuddy_keys_anthropic_enc",
+};
+
+const decryptedKeyCache = new Map<AIProvider, string[]>();
+let hydrationStarted = false;
+
+export async function hydrateEncryptedApiKeys(): Promise<void> {
+  if (typeof window === "undefined") return;
+  const providers: AIProvider[] = ["gemini", "groq", "openai", "anthropic"];
+
+  await Promise.all(
+    providers.map(async (provider) => {
+      try {
+        const encRaw = localStorage.getItem(ENCRYPTED_KEY_STORAGE[provider]);
+        if (encRaw) {
+          const decrypted = await decryptApiKeysAes256(encRaw);
+          decryptedKeyCache.set(provider, decrypted);
+          return;
+        }
+
+        // Auto-migrate legacy plaintext keys to AES-256-GCM encrypted storage
+        const rawMulti = localStorage.getItem(MULTI_KEY_STORAGE[provider]);
+        const legacySingle = localStorage.getItem(STORAGE_KEYS[provider]);
+        const parsed: string[] = rawMulti ? JSON.parse(rawMulti) : [];
+        if (legacySingle && !parsed.includes(legacySingle)) parsed.unshift(legacySingle);
+        const cleaned = parsed.map((k) => k.trim()).filter(Boolean);
+        if (cleaned.length > 0) {
+          decryptedKeyCache.set(provider, cleaned);
+          const cipher = await encryptApiKeysAes256(cleaned);
+          localStorage.setItem(ENCRYPTED_KEY_STORAGE[provider], cipher);
+          localStorage.removeItem(MULTI_KEY_STORAGE[provider]);
+          localStorage.removeItem(STORAGE_KEYS[provider]);
+        }
+      } catch {}
+    })
+  );
+}
+
+if (typeof window !== "undefined" && !hydrationStarted) {
+  hydrationStarted = true;
+  void hydrateEncryptedApiKeys();
+}
+
 export function getStoredApiKeys(provider: AIProvider): string[] {
   let keys: string[] = [];
   if (typeof window !== "undefined") {
-    try {
-      const raw = localStorage.getItem(MULTI_KEY_STORAGE[provider]);
-      const parsed: string[] = raw ? JSON.parse(raw) : [];
-      const legacy = localStorage.getItem(STORAGE_KEYS[provider]);
-      if (legacy && !parsed.includes(legacy)) parsed.unshift(legacy);
-      keys = parsed.filter(Boolean);
-    } catch {
-      const legacy = localStorage.getItem(STORAGE_KEYS[provider]);
-      if (legacy) keys = [legacy];
+    const cached = decryptedKeyCache.get(provider);
+    if (cached && cached.length > 0) {
+      keys = [...cached];
+    } else {
+      try {
+        const raw = localStorage.getItem(MULTI_KEY_STORAGE[provider]);
+        const parsed: string[] = raw ? JSON.parse(raw) : [];
+        const legacy = localStorage.getItem(STORAGE_KEYS[provider]);
+        if (legacy && !parsed.includes(legacy)) parsed.unshift(legacy);
+        keys = parsed.filter(Boolean);
+      } catch {
+        const legacy = localStorage.getItem(STORAGE_KEYS[provider]);
+        if (legacy) keys = [legacy];
+      }
     }
   }
 
   // Fallback to process.env environment variables if available
   if (provider === "gemini") {
     const envKey = process.env.NEXT_PUBLIC_GEMINI_API_KEY || process.env.GEMINI_API_KEY;
-    if (envKey && !keys.includes(envKey)) {
+    if (envKey && !envKey.includes("your-") && !envKey.includes("placeholder") && !keys.includes(envKey)) {
       keys.push(envKey.trim());
     }
   } else if (provider === "openai") {
@@ -152,13 +206,20 @@ export function getStoredApiKeys(provider: AIProvider): string[] {
 export function saveApiKeys(provider: AIProvider, keys: string[]): void {
   if (typeof window === "undefined") return;
   const cleaned = keys.map((k) => k.trim()).filter(Boolean);
-  localStorage.setItem(MULTI_KEY_STORAGE[provider], JSON.stringify(cleaned));
-  // Keep single-key slot in sync with first key for backwards compat
-  if (cleaned[0]) {
-    localStorage.setItem(STORAGE_KEYS[provider], cleaned[0]);
-  } else {
-    localStorage.removeItem(STORAGE_KEYS[provider]);
+  decryptedKeyCache.set(provider, cleaned);
+
+  // Remove plaintext keys from localStorage and store AES-256-GCM encrypted payload
+  localStorage.removeItem(MULTI_KEY_STORAGE[provider]);
+  localStorage.removeItem(STORAGE_KEYS[provider]);
+
+  if (cleaned.length === 0) {
+    localStorage.removeItem(ENCRYPTED_KEY_STORAGE[provider]);
+    return;
   }
+
+  void encryptApiKeysAes256(cleaned).then((cipher) => {
+    localStorage.setItem(ENCRYPTED_KEY_STORAGE[provider], cipher);
+  });
 }
 
 export const OLLAMA_MODEL_KEY = "exambuddy_ollama_model";
@@ -207,30 +268,18 @@ export function getStoredApiKey(provider: AIProvider): string {
     if (typeof window === "undefined") return "http://localhost:11434";
     return localStorage.getItem(STORAGE_KEYS.ollama) || "http://localhost:11434";
   }
-  let key = "";
-  if (typeof window !== "undefined") {
-    key = localStorage.getItem(STORAGE_KEYS[provider]) || "";
-  }
-  if (!key) {
-    if (provider === "gemini") {
-      key = process.env.NEXT_PUBLIC_GEMINI_API_KEY || process.env.GEMINI_API_KEY || "";
-    } else if (provider === "openai") {
-      key = process.env.NEXT_PUBLIC_OPENAI_API_KEY || process.env.OPENAI_API_KEY || "";
-    } else if (provider === "groq") {
-      key = process.env.NEXT_PUBLIC_GROQ_API_KEY || process.env.GROQ_API_KEY || "";
-    }
-  }
-  return key;
+  const keys = getStoredApiKeys(provider);
+  return keys[0] || "";
 }
 
 export function saveApiKey(provider: AIProvider, key: string): void {
   if (typeof window === "undefined") return;
-  const trimmed = key.trim();
-  if (trimmed) {
-    localStorage.setItem(STORAGE_KEYS[provider], trimmed);
-  } else {
-    localStorage.removeItem(STORAGE_KEYS[provider]);
+  if (provider === "ollama") {
+    saveOllamaEndpoint(key);
+    return;
   }
+  const trimmed = key.trim();
+  saveApiKeys(provider, trimmed ? [trimmed] : []);
 }
 
 export function getOllamaEndpoint(): string {
@@ -582,7 +631,7 @@ FORMAT IN 4 CONCISE SECTIONS:
       }
 
       // Dynamic model discovery for Gemini API keys
-      let discoveredModels: string[] = [];
+      const discoveredModels: string[] = [];
       for (const k of keysToUse) {
         try {
           for (const apiVer of ["v1beta", "v1"]) {

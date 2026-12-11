@@ -17,6 +17,8 @@ import {
   FileCheck2,
   SlidersHorizontal,
 } from "lucide-react";
+import { useAuth } from "@/contexts/AuthContext";
+import { getStoredApiKeys } from "@/lib/ai-service";
 import { getUserSubjects, isCustomSyllabusOnly } from "@/lib/subject-service";
 import { DocumentUploadItem, DocumentCategory, Subject } from "@/types";
 import { uploadStudyDocumentToStorage } from "@/lib/storage-service";
@@ -24,7 +26,7 @@ import { uploadToStudentGoogleDrive } from "@/lib/google-drive-service";
 import { shareDocumentWithCohort } from "@/lib/cohort-service";
 import { MockInterviewSetupModal } from "@/components/subjects/MockInterviewSetupModal";
 import { MockInterviewQuestionReviewModal } from "@/components/subjects/MockInterviewQuestionReviewModal";
-import { extractTextFromPdfFile } from "@/lib/pdf-extractor";
+import { extractTextFromPdfFile, renderPdfPagesToImages } from "@/lib/pdf-extractor";
 import {
   parseQuestionsFromRawText,
   generateVivaCardsForQuestions,
@@ -52,6 +54,7 @@ type IngestionStage = "idle" | "uploading" | "extracting" | "vectorizing" | "com
 type StorageMode = "gdrive_byos" | "supabase_cloud";
 
 export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
+  const { user } = useAuth();
   const [isDragging, setIsDragging] = useState(false);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>("");
@@ -181,8 +184,8 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
         gdriveResult = await uploadToStudentGoogleDrive(file);
         if (gdriveResult.driveUrl) setDriveUrl(gdriveResult.driveUrl);
       } else {
-        // Upload to Supabase Storage Bucket
-        storageResult = await uploadStudyDocumentToStorage(file, "current-user", selectedSubject.id);
+        // Upload to Supabase Storage Bucket under authenticated user's folder
+        storageResult = await uploadStudyDocumentToStorage(file, user?.id || "guest", selectedSubject.id);
       }
 
       // Stage 2: OCR & Text Extraction
@@ -191,14 +194,62 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
 
       let textContent = "";
       let isScannedPdf = false;
+      const lowerFileName = file.name.toLowerCase();
+      const isImageFile =
+        file.type.startsWith("image/") ||
+        /\.(png|jpe?g|webp)$/i.test(lowerFileName);
 
-      if (file.name.toLowerCase().endsWith(".pdf")) {
+      if (isImageFile) {
+        const base64 = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = () => resolve("");
+          reader.readAsDataURL(file);
+        });
+        if (base64) {
+          const ocrRes = await fetch("/api/ocr", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              images: [{ base64, mimeType: file.type || "image/jpeg" }],
+              geminiKeys: getStoredApiKeys("gemini"),
+              openAiKeys: getStoredApiKeys("openai"),
+            }),
+          });
+          const ocrData = await ocrRes.json().catch(() => ({}));
+          if (ocrData?.text) {
+            textContent = ocrData.text;
+          }
+        }
+        if (!textContent) {
+          isScannedPdf = true;
+        }
+      } else if (lowerFileName.endsWith(".pdf")) {
         const pdfExtract = await extractTextFromPdfFile(file);
         if (pdfExtract.success && pdfExtract.text.length > 20) {
           textContent = pdfExtract.text;
         } else {
-          isScannedPdf = true;
-          textContent = "";
+          // Attempt Vision OCR on rendered PDF pages for scanned handwritten PDFs
+          const pageImages = await renderPdfPagesToImages(file, 3);
+          if (pageImages.length > 0) {
+            const ocrRes = await fetch("/api/ocr", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                images: pageImages,
+                geminiKeys: getStoredApiKeys("gemini"),
+                openAiKeys: getStoredApiKeys("openai"),
+              }),
+            });
+            const ocrData = await ocrRes.json().catch(() => ({}));
+            if (ocrData?.text) {
+              textContent = ocrData.text;
+            }
+          }
+          if (!textContent) {
+            isScannedPdf = true;
+            textContent = "";
+          }
         }
       } else {
         textContent = await file.text().catch(() => "");
@@ -221,14 +272,20 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
       setProgress(80);
       setStage("vectorizing");
 
+      const docId = `doc-${Date.now()}`;
+      const openAiKey = getStoredApiKeys("openai").find((k) => k.startsWith("sk-"));
+      const geminiKey = getStoredApiKeys("gemini").find((k) => k.startsWith("AIza"));
+      const embeddingApiKey = openAiKey || geminiKey;
+
       const ingestRes = await fetch("/api/ingest-pdf", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          documentId: `doc-${Date.now()}`,
+          documentId: docId,
           subjectId: selectedSubject.id,
           title: file.name,
           rawText: textContent,
+          apiKey: embeddingApiKey,
         }),
       });
 
@@ -245,7 +302,7 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
       else if (ext === "txt" || ext === "notes" || ext === "md") fileType = "notes";
 
       const newItem: DocumentUploadItem = {
-        id: `doc-${Date.now()}`,
+        id: ingestData.documentId || docId,
         title: file.name,
         subjectId: selectedSubject.id,
         subjectName: selectedSubject.name,

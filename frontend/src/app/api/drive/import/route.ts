@@ -1,97 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { createClient as createServerSupabase } from '@/lib/supabase/server';
+import { chunkText, generateEmbedding } from '@/lib/rag-embeddings';
 
 export const runtime = 'edge';
 
 const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
 
-function chunkText(text: string, chunkSize: number = 800, overlap: number = 100): string[] {
-  const chunks: string[] = [];
-  let startIndex = 0;
-
-  while (startIndex < text.length) {
-    const endIndex = Math.min(startIndex + chunkSize, text.length);
-    chunks.push(text.slice(startIndex, endIndex));
-    startIndex += chunkSize - overlap;
-  }
-
-  return chunks;
-}
-
-async function generateEmbedding(text: string, apiKey?: string): Promise<number[]> {
-  // 1. Try OpenAI Embedding if key provided
-  if (apiKey && apiKey.startsWith('sk-')) {
-    try {
-      const response = await fetch('https://api.openai.com/v1/embeddings', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: 'text-embedding-3-small',
-          input: text,
-        }),
-      });
-
-      if (response.ok) {
-        const json = await response.json();
-        return json.data[0].embedding;
-      }
-    } catch {
-      // Fallback to Gemini
-    }
-  }
-
-  // 2. Try Google Gemini Text-Embedding-004
-  const geminiKey = process.env.GEMINI_API_KEY || process.env.NEXT_PUBLIC_GEMINI_API_KEY;
-  if (geminiKey) {
-    try {
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent?key=${geminiKey}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            model: 'models/text-embedding-004',
-            content: { parts: [{ text }] },
-          }),
-        }
-      );
-      if (response.ok) {
-        const json = await response.json();
-        const geminiVector = json.embedding?.values;
-        if (Array.isArray(geminiVector) && geminiVector.length > 0) {
-          const padded = new Array(1536).fill(0);
-          for (let i = 0; i < geminiVector.length; i++) {
-            padded[i] = geminiVector[i];
-          }
-          return padded;
-        }
-      }
-    } catch {
-      // Fallback to deterministic
-    }
-  }
-
-  // 3. Deterministic 1536-dimensional vector generator fallback
-  const vector: number[] = new Array(1536).fill(0);
-  for (let i = 0; i < text.length; i++) {
-    const charCode = text.charCodeAt(i);
-    const index = (charCode * (i + 1)) % 1536;
-    vector[index] = (vector[index] + 0.01) % 1.0;
-  }
-  return vector;
-}
-
 function extractTextFromXml(xml: string): string {
-  // Extract text within XML tags (like <w:t> in docx document.xml)
   return xml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 function extractTextFromRawPdfBuffer(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   let rawStr = '';
-  // Convert first 1MB of buffer to string to find stream text segments
   const limit = Math.min(bytes.length, 1024 * 1024);
   for (let i = 0; i < limit; i++) {
     const c = bytes[i];
@@ -102,7 +23,6 @@ function extractTextFromRawPdfBuffer(buffer: ArrayBuffer): string {
     }
   }
 
-  // Match text segments inside parentheses like (Hello World) Tj
   const matches = rawStr.match(/\(([^)]{2,})\)\s*(?:Tj|TJ|'|")/g);
   if (matches && matches.length > 10) {
     return matches
@@ -138,7 +58,6 @@ export async function POST(req: NextRequest) {
     const isGoogleDoc = mimeType === 'application/vnd.google-apps.document';
 
     if (isGoogleDoc) {
-      // Google Docs must be exported through the export endpoint
       const exportUrl = `https://www.googleapis.com/drive/v3/files/${fileId}/export?mimeType=text/plain`;
       const exportRes = await fetch(exportUrl, {
         headers: { Authorization: `Bearer ${accessToken}` },
@@ -160,7 +79,6 @@ export async function POST(req: NextRequest) {
 
       extractedText = await exportRes.text();
     } else {
-      // Binary download via alt=media
       const downloadUrl = `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`;
       const downloadRes = await fetch(downloadUrl, {
         headers: { Authorization: `Bearer ${accessToken}` },
@@ -180,7 +98,6 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // Check size header
       const contentLength = downloadRes.headers.get('content-length');
       if (contentLength && parseInt(contentLength, 10) > MAX_FILE_SIZE_BYTES) {
         return NextResponse.json(
@@ -192,15 +109,11 @@ export async function POST(req: NextRequest) {
       const arrayBuffer = await downloadRes.arrayBuffer();
 
       if (mimeType === 'text/plain') {
-        const decoder = new TextDecoder('utf-8');
-        extractedText = decoder.decode(arrayBuffer);
-      } else if (mimeType?.includes('document') || fileName.endsWith('.docx')) {
-        // Basic XML extraction for docx
-        const decoder = new TextDecoder('utf-8');
-        const rawContent = decoder.decode(arrayBuffer);
+        extractedText = new TextDecoder('utf-8').decode(arrayBuffer);
+      } else if (mimeType?.includes('document') || fileName?.endsWith('.docx')) {
+        const rawContent = new TextDecoder('utf-8').decode(arrayBuffer);
         extractedText = extractTextFromXml(rawContent) || `Document: ${fileName}`;
       } else {
-        // PDF or generic binary
         extractedText = extractTextFromRawPdfBuffer(arrayBuffer) || `Imported Study Document: ${fileName}`;
       }
     }
@@ -219,58 +132,79 @@ export async function POST(req: NextRequest) {
       const embedding = await generateEmbedding(chunk, apiKey);
       sections.push({
         document_id: docId,
-        subject_id: subjectId || null,
-        unit_id: unitId || null,
+        subject_id: subjectId ? String(subjectId) : null,
+        unit_id: unitId ? String(unitId) : null,
         content: chunk,
         embedding,
-        section_index: i,
+        chunk_index: i,
         token_count: Math.ceil(chunk.length / 4),
       });
     }
 
-    // Optional Supabase DB persistence if configured
+    const driveLink = `https://drive.google.com/file/d/${fileId}/view`;
+    const friendlySize = `${Math.max(1, Math.round(extractedText.length / 1024))} KB`;
+    const fileType = isGoogleDoc ? 'notes' : fileName?.endsWith('.docx') ? 'doc' : 'pdf';
+
+    // Persist to Supabase using schema.sql column names & document_chunks table
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-    if (supabaseUrl && !supabaseUrl.includes('placeholder') && supabaseKey) {
+    if (supabaseUrl && !supabaseUrl.includes('placeholder')) {
       try {
-        const { createClient } = await import('@supabase/supabase-js');
-        const supabase = createClient(supabaseUrl, supabaseKey);
+        const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+        let supabase;
+        let userId: string | null = null;
 
-        await supabase.from('documents').upsert({
-          id: docId,
-          subject_id: subjectId ? String(subjectId) : null,
-          unit_id: unitId ? String(unitId) : null,
-          name: fileName,
-          file_name: fileName,
-          file_type: isGoogleDoc ? 'gdoc' : mimeType === 'application/pdf' ? 'pdf' : 'text',
-          file_path: `https://drive.google.com/file/d/${fileId}/view`,
-          source_type: 'google_drive',
-          drive_file_id: fileId,
-          drive_web_link: `https://drive.google.com/file/d/${fileId}/view`,
-          chunk_count: sections.length,
-          status: 'indexed',
-        });
+        if (serviceRoleKey) {
+          const { createClient } = await import('@supabase/supabase-js');
+          supabase = createClient(supabaseUrl, serviceRoleKey);
+        } else {
+          supabase = await createServerSupabase();
+          const { data: authData } = await supabase.auth.getUser();
+          userId = authData.user?.id ?? null;
+        }
 
-        if (sections.length > 0) {
-          await supabase.from('document_sections').insert(sections);
+        if (userId || serviceRoleKey) {
+          const docPayload: Record<string, unknown> = {
+            id: docId,
+            subject_id: subjectId ? String(subjectId) : null,
+            unit_id: unitId ? String(unitId) : null,
+            file_name: fileName || 'Google Drive Document',
+            file_url: driveLink,
+            file_size: friendlySize,
+            file_type: fileType,
+            category: 'Lecture Notes',
+            source_type: 'google_drive',
+            drive_file_id: fileId,
+            drive_web_link: driveLink,
+            chunk_count: sections.length,
+            summary: `Imported from Google Drive: ${fileName}. Indexed into ${sections.length} chunks.`,
+            raw_text: extractedText.slice(0, 50000),
+          };
+          if (userId) docPayload.user_id = userId;
+
+          await supabase.from('documents').upsert(docPayload);
+
+          if (sections.length > 0) {
+            await supabase.from('document_chunks').delete().eq('document_id', docId);
+            await supabase.from('document_chunks').insert(sections);
+          }
         }
       } catch (dbErr) {
         console.warn('[Drive Import] Supabase DB persistence warning:', dbErr);
       }
     }
 
-    // Construct ready DocumentUploadItem
     const importedItem = {
       id: docId,
       name: fileName,
-      title: fileName.replace(/\.[^/.]+$/, ''),
-      size: `${Math.max(1, Math.round(extractedText.length / 1024))} KB`,
-      fileSize: `${Math.max(1, Math.round(extractedText.length / 1024))} KB`,
+      title: (fileName || 'Document').replace(/\.[^/.]+$/, ''),
+      size: friendlySize,
+      fileSize: friendlySize,
       subject: subjectId || 'General Knowledge',
-      subjectName: subjectId ? 'Study Subject' : 'Computer Networks & Systems',
-      subjectCode: 'CS501',
+      subjectId: subjectId || '',
+      subjectName: subjectId ? 'Study Subject' : 'General Knowledge',
+      subjectCode: 'DOC',
       subjectColor: '#3B82F6',
-      fileType: fileName.endsWith('.docx') ? 'doc' : 'pdf',
+      fileType,
       category: 'Lecture Notes' as const,
       uploadedAt: 'Just now',
       uploadDate: 'Just now',
@@ -280,7 +214,10 @@ export async function POST(req: NextRequest) {
       vectorCount: sections.length * 15,
       summary: `Imported from Google Drive: ${fileName}. Fully indexed with pgvector.`,
       keyTopics: ['Google Drive BYOS', 'Cloud Material', 'pgvector RAG'],
-      driveUrl: `https://drive.google.com/file/d/${fileId}/view`,
+      fileUrl: driveLink,
+      driveUrl: driveLink,
+      driveWebLink: driveLink,
+      rawText: extractedText.slice(0, 50000),
       sourceType: 'google_drive' as const,
     };
 
@@ -290,11 +227,9 @@ export async function POST(req: NextRequest) {
       chunksCount: sections.length,
       extractedLength: extractedText.length,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Failed to import and vectorize file from Google Drive';
     console.error('[Google Drive Import API Error]', err);
-    return NextResponse.json(
-      { error: err.message || 'Failed to import and vectorize file from Google Drive' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

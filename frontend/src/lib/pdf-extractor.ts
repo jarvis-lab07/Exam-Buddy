@@ -59,7 +59,7 @@ export async function extractTextFromPdfFile(file: File): Promise<PdfExtractionR
             fullText += pageText + "\n\n";
           }
 
-          let cleaned = fullText
+          const cleaned = fullText
             .replace(/Encr\s+yption/gi, "Encryption")
             .replace(/Diffie\s*-\s*Hellman/gi, "Diffie-Hellman")
             .trim();
@@ -127,4 +127,50 @@ function loadPdfJsScript(): Promise<void> {
     script.onerror = (e) => reject(e);
     document.head.appendChild(script);
   });
+}
+
+
+/**
+ * Renders the first `maxPages` of a scanned PDF to JPEG base64 strings for Vision OCR.
+ */
+export async function renderPdfPagesToImages(
+  file: File,
+  maxPages: number = 3
+): Promise<Array<{ base64: string; mimeType: string }>> {
+  if (typeof window === "undefined") return [];
+  try {
+    let pdfjs = (window as unknown as { pdfjsLib?: any }).pdfjsLib;
+    if (!pdfjs) {
+      await loadPdfJsScript();
+      pdfjs = (window as unknown as { pdfjsLib?: any }).pdfjsLib;
+    }
+    if (!pdfjs) return [];
+
+    pdfjs.GlobalWorkerOptions.workerSrc =
+      "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+    const arrayBuffer = await file.arrayBuffer();
+    const pdf = await pdfjs.getDocument({ data: arrayBuffer }).promise;
+    const count = Math.min(pdf.numPages, maxPages);
+    const images: Array<{ base64: string; mimeType: string }> = [];
+
+    for (let p = 1; p <= count; p++) {
+      const page = await pdf.getPage(p);
+      const viewport = page.getViewport({ scale: 1.5 });
+      const canvas = document.createElement("canvas");
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) continue;
+
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+      images.push({ base64: dataUrl, mimeType: "image/jpeg" });
+    }
+
+    return images;
+  } catch (err) {
+    console.warn("PDF page rendering for OCR failed:", err);
+    return [];
+  }
 }

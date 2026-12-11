@@ -281,7 +281,7 @@ export default function DashboardPage() {
           <div className="flex items-center justify-between w-full mb-3 px-0.5">
             <h3 className="text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-1.5">
               <Target className="w-4 h-4 text-violet-500 dark:text-violet-400" />
-              Today's Goal
+              Today&apos;s Goal
             </h3>
             <span className="text-[11px] font-mono text-violet-600 dark:text-violet-400 font-bold bg-violet-500/15 px-2 py-0.5 rounded-md border border-violet-500/25">
               {Math.min(100, Math.round((dailyMinutes / 210) * 100))}%

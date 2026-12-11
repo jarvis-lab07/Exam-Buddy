@@ -1,59 +1,280 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
-import { X, Clock, AlertTriangle, CheckCircle, Trophy, Zap, Target, ArrowRight, RefreshCw, BarChart2, AlertCircle, BookOpen } from 'lucide-react';
+import {
+  X,
+  Clock,
+  CheckCircle,
+  Trophy,
+  Zap,
+  ArrowRight,
+  RefreshCw,
+  AlertCircle,
+  BookOpen,
+  Loader2,
+} from 'lucide-react';
 import { calculateExamScore, ExamSimulationSettings, ExamResultSummary } from '@/lib/exam-simulator';
+import { getActiveProvider, getStoredApiKeys, getSelectedModel, getOllamaEndpoint, getOllamaModel } from '@/lib/ai-service';
+import { logAIResponse } from '@/lib/ai-gateway/logger';
+import { readScopedJson, writeScopedJson } from '@/lib/user-storage';
+import { recordQuizResultToCloud, upsertMistakesToCloud, upsertFlashcardsToCloud } from '@/lib/db-service';
+import type { Flashcard } from '@/types';
+
+export interface ExamSimulatorPresetConfig {
+  id: string;
+  title: string;
+  durationMinutes: number;
+  questionCount: number;
+  positiveMarks: number;
+  negativePenalty: number;
+  subjectName?: string;
+}
+
+interface ExamQuestionItem {
+  question: string;
+  options: string[];
+  correctOption: number;
+  explanation: string;
+  topicTag?: string;
+}
+
+export interface StoredExamHistoryEntry {
+  id: string;
+  title: string;
+  finalScore: number;
+  maxScore: number;
+  percentage: number;
+  avgSecondsPerQuestion: number;
+  speedRating: string;
+  completedAt: string;
+}
 
 interface CompetitiveExamSimulatorModalProps {
   isOpen: boolean;
   onClose: () => void;
   examTitle?: string;
+  preset?: ExamSimulatorPresetConfig;
+  onExamCompleted?: () => void;
 }
-
-const DEFAULT_QUESTIONS = [
-  {
-    question: 'Which tree rotation is required when a node is inserted into the right sub-tree of the left child of an unbalanced AVL node?',
-    options: ['Left-Right (LR) Rotation', 'Right-Left (RL) Rotation', 'Single Left Rotation', 'Single Right Rotation'],
-    correctOption: 0,
-    explanation: 'A Left-Right (LR) double rotation is required when imbalance is caused by insertion into the right sub-tree of the left child.',
-  },
-  {
-    question: 'What is the time complexity of searching for an element in a B-Tree of order m and height h?',
-    options: ['O(h · log₂ m)', 'O(m · h)', 'O(h)', 'O(m² · h)'],
-    correctOption: 0,
-    explanation: 'Binary search inside each node takes O(log m), and traversing height h takes h steps, resulting in O(h · log m).',
-  },
-  {
-    question: 'Which property of the SHA-256 hash function ensures that even a 1-bit change in input causes a complete change in output?',
-    options: ['Avalanche Effect', 'Pigeonhole Principle', 'Collision Resistance', 'Pre-image Resistance'],
-    correctOption: 0,
-    explanation: 'The Avalanche Effect guarantees that small changes in input radically change output hash bits.',
-  },
-];
 
 export function CompetitiveExamSimulatorModal({
   isOpen,
   onClose,
   examTitle = 'GATE / University Computer Science Mock Exam',
+  preset,
+  onExamCompleted,
 }: CompetitiveExamSimulatorModalProps) {
+  const effectiveTitle = preset?.title || examTitle;
+  const effectiveDurationMins = preset?.durationMinutes ?? 3;
+  const effectiveQuestionCount = preset?.questionCount ?? 5;
+  const positiveMarks = preset?.positiveMarks ?? 4;
+  const negativePenalty = preset?.negativePenalty ?? 1;
+  const subjectLabel = preset?.subjectName || effectiveTitle;
+
+  const [questions, setQuestions] = useState<ExamQuestionItem[]>([]);
+  const [loadingQuestions, setLoadingQuestions] = useState(false);
   const [currentQuestion, setCurrentQuestion] = useState(0);
-  const [selectedAnswers, setSelectedAnswers] = useState<number[]>([-1, -1, -1]);
-  const [secondsSpentPerQuestion, setSecondsSpentPerQuestion] = useState<number[]>([0, 0, 0]);
-  const [timeRemaining, setTimeRemaining] = useState(180); // 3 minutes for demo
+  const [selectedAnswers, setSelectedAnswers] = useState<number[]>([]);
+  const [secondsSpentPerQuestion, setSecondsSpentPerQuestion] = useState<number[]>([]);
+  const [timeRemaining, setTimeRemaining] = useState(effectiveDurationMins * 60);
   const [isFinished, setIsFinished] = useState(false);
   const [result, setResult] = useState<ExamResultSummary | null>(null);
+  const finishedRef = useRef(false);
 
-  const settings: ExamSimulationSettings = {
-    totalQuestions: DEFAULT_QUESTIONS.length,
-    durationMinutes: 3,
-    positiveMarksPerQuestion: 4,
-    negativeMarkingPenalty: 1, // +4 / -1 negative marking
-    allowReviewLater: true,
-  };
+  const loadQuestions = useCallback(async () => {
+    setLoadingQuestions(true);
+    setIsFinished(false);
+    finishedRef.current = false;
+    setResult(null);
+    setCurrentQuestion(0);
+    setTimeRemaining(effectiveDurationMins * 60);
+
+    const startedAt = Date.now();
+    try {
+      const provider = getActiveProvider();
+      const apiKeys = getStoredApiKeys(provider);
+      const selectedModel = getSelectedModel(provider);
+      const res = await fetch('/api/generate-quiz', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          subjectName: subjectLabel,
+          topic: effectiveTitle,
+          count: effectiveQuestionCount,
+          provider,
+          apiKeys,
+          model: selectedModel,
+          ollamaEndpoint: getOllamaEndpoint(),
+          ollamaModel: getOllamaModel(),
+        }),
+      });
+      const data = await res.json();
+      logAIResponse(
+        {
+          requestId: `exam-${Date.now()}`,
+          provider: (data.provider || (provider === 'anthropic' ? 'gemini' : provider)) as 'gemini' | 'groq' | 'openai' | 'ollama',
+          model: data.model || selectedModel,
+          text: JSON.stringify(data.questions || []),
+          status: res.ok ? 'success' : 'error',
+          latencyMs: Date.now() - startedAt,
+          retryCount: 0,
+          fallbackUsed: data.generatedBy === 'fallback',
+          timestamp: new Date().toISOString(),
+        },
+        'quiz'
+      );
+      const rawQs: Array<{
+        question: string;
+        options: string[];
+        correctIndex: number;
+        explanation: string;
+        topicTag?: string;
+      }> = Array.isArray(data.questions) ? data.questions : [];
+
+      const mapped: ExamQuestionItem[] = rawQs.map((q) => ({
+        question: q.question,
+        options: q.options,
+        correctOption: q.correctIndex,
+        explanation: q.explanation,
+        topicTag: q.topicTag,
+      }));
+
+      setQuestions(mapped);
+      setSelectedAnswers(new Array(mapped.length).fill(-1));
+      setSecondsSpentPerQuestion(new Array(mapped.length).fill(0));
+    } catch (err) {
+      console.error('[ExamSimulator] Failed to fetch questions:', err);
+      setQuestions([]);
+    } finally {
+      setLoadingQuestions(false);
+    }
+  }, [effectiveDurationMins, effectiveQuestionCount, effectiveTitle, subjectLabel]);
 
   useEffect(() => {
-    if (!isOpen || isFinished) return;
+    if (isOpen) {
+      void loadQuestions();
+    }
+  }, [isOpen, loadQuestions]);
+
+  const handleFinishExam = useCallback(() => {
+    if (finishedRef.current || questions.length === 0) return;
+    finishedRef.current = true;
+
+    const settings: ExamSimulationSettings = {
+      totalQuestions: questions.length,
+      durationMinutes: effectiveDurationMins,
+      positiveMarksPerQuestion: positiveMarks,
+      negativeMarkingPenalty: negativePenalty,
+      allowReviewLater: true,
+    };
+
+    const answerData = questions.map((q, idx) => ({
+      selectedOption: selectedAnswers[idx] ?? -1,
+      correctOption: q.correctOption,
+      secondsSpent: secondsSpentPerQuestion[idx] || 1,
+    }));
+
+    const examScore = calculateExamScore(answerData, settings);
+    setResult(examScore);
+    setIsFinished(true);
+
+    // Save exam history locally and in Supabase
+    const historyEntry: StoredExamHistoryEntry = {
+      id: `exam-${Date.now()}`,
+      title: effectiveTitle,
+      finalScore: examScore.finalScore,
+      maxScore: examScore.maxScore,
+      percentage: examScore.percentage,
+      avgSecondsPerQuestion: examScore.avgSecondsPerQuestion,
+      speedRating: examScore.speedRating,
+      completedAt: new Date().toISOString(),
+    };
+    const prevHistory = readScopedJson<StoredExamHistoryEntry[]>('exam_buddy_exam_history', []);
+    writeScopedJson('exam_buddy_exam_history', [historyEntry, ...prevHistory].slice(0, 50));
+
+    void recordQuizResultToCloud({
+      title: effectiveTitle,
+      score: examScore.correctCount,
+      totalQuestions: questions.length,
+    });
+
+    // Auto-save incorrect answers to Mistake Notebook (localStorage + Supabase)
+    try {
+      const mistakesToAdd: Flashcard[] = [];
+      const rawMistakesLog: Array<{
+        id: string;
+        subjectCode: string;
+        topicName: string;
+        question: string;
+        userWrongAnswer: string;
+        correctAnswer: string;
+        explanation: string;
+        loggedAt: string;
+        reviewed: boolean;
+      }> = [];
+
+      selectedAnswers.forEach((ans, idx) => {
+        const q = questions[idx];
+        if (ans !== -1 && ans !== q.correctOption) {
+          mistakesToAdd.push({
+            id: `mistake-${Date.now()}-${idx}`,
+            subjectId: 'all-viva',
+            subjectName: subjectLabel,
+            subjectCode: 'EXAM-MISTAKE',
+            subjectColor: '#EF4444',
+            unitTitle: q.topicTag || 'Exam Simulation',
+            question: `[Exam Error] ${q.question}`,
+            answer: `**Your Answer:** ${q.options[ans]} (Incorrect)\n\n**Correct Answer:** ${q.options[q.correctOption]}\n\n**Trap Explanation:** ${q.explanation}`,
+            deckType: 'mistake-notebook',
+            difficulty: 'medium',
+            masteryStatus: 'learning',
+            reviewIntervalDays: 1,
+          });
+
+          rawMistakesLog.push({
+            id: `mistake-log-${Date.now()}-${idx}`,
+            subjectCode: subjectLabel.slice(0, 12).toUpperCase(),
+            topicName: q.topicTag || 'Simulation Review',
+            question: q.question,
+            userWrongAnswer: q.options[ans],
+            correctAnswer: q.options[q.correctOption],
+            explanation: q.explanation,
+            loggedAt: 'Just now',
+            reviewed: false,
+          });
+        }
+      });
+
+      if (mistakesToAdd.length > 0) {
+        const existingFlashcards = readScopedJson<Flashcard[]>('exam_buddy_flashcards', []);
+        writeScopedJson('exam_buddy_flashcards', [...mistakesToAdd, ...existingFlashcards]);
+        window.dispatchEvent(new Event('exam_buddy_flashcards_updated'));
+        void upsertFlashcardsToCloud(mistakesToAdd);
+
+        const existingLogs = readScopedJson<typeof rawMistakesLog>('exam_buddy_mistakes_log', []);
+        writeScopedJson('exam_buddy_mistakes_log', [...rawMistakesLog, ...existingLogs]);
+        void upsertMistakesToCloud(rawMistakesLog);
+      }
+    } catch (e) {
+      console.error('Error auto-saving mistakes:', e);
+    }
+
+    onExamCompleted?.();
+  }, [
+    questions,
+    effectiveDurationMins,
+    positiveMarks,
+    negativePenalty,
+    selectedAnswers,
+    secondsSpentPerQuestion,
+    effectiveTitle,
+    subjectLabel,
+    onExamCompleted,
+  ]);
+
+  useEffect(() => {
+    if (!isOpen || isFinished || loadingQuestions || questions.length === 0) return;
     const interval = setInterval(() => {
       setTimeRemaining((prev) => {
         if (prev <= 1) {
@@ -72,7 +293,7 @@ export function CompetitiveExamSimulatorModal({
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [isOpen, isFinished, currentQuestion]);
+  }, [isOpen, isFinished, loadingQuestions, questions.length, currentQuestion, handleFinishExam]);
 
   if (!isOpen) return null;
 
@@ -82,81 +303,13 @@ export function CompetitiveExamSimulatorModal({
     setSelectedAnswers(next);
   };
 
-  const handleFinishExam = () => {
-    const answerData = selectedAnswers.map((opt, idx) => ({
-      selectedOption: opt,
-      correctOption: DEFAULT_QUESTIONS[idx].correctOption,
-      secondsSpent: secondsSpentPerQuestion[idx] || 10,
-    }));
-    const examScore = calculateExamScore(answerData, settings);
-    setResult(examScore);
-
-    // Auto-save incorrect answers to Mistake Notebook
-    try {
-      const mistakesToAdd: any[] = [];
-      const rawMistakesLog: any[] = [];
-
-      selectedAnswers.forEach((ans, idx) => {
-        if (ans !== -1 && ans !== DEFAULT_QUESTIONS[idx].correctOption) {
-          const q = DEFAULT_QUESTIONS[idx];
-          mistakesToAdd.push({
-            id: `mistake-${Date.now()}-${idx}`,
-            subjectId: 'all-viva',
-            subjectCode: 'EXAM-MISTAKE',
-            question: `[Exam Error] ${q.question}`,
-            answer: `**Your Answer:** ${q.options[ans]} (❌ Incorrect)\n\n**Correct Answer:** ${q.options[q.correctOption]} (✅)\n\n**Trap Explanation:** ${q.explanation}`,
-            deckType: 'mistake-notebook',
-            masteryStatus: 'learning',
-            easeFactor: 1.7,
-            intervalDays: 1,
-            repetitions: 0,
-            nextReviewDate: new Date().toISOString(),
-            tags: ['Exam Trap', 'Mistake Notebook'],
-          });
-
-          rawMistakesLog.push({
-            id: `mistake-log-${Date.now()}-${idx}`,
-            subjectCode: 'EXAM',
-            topicName: 'Simulation Review',
-            question: q.question,
-            userWrongAnswer: q.options[ans],
-            correctAnswer: q.options[q.correctOption],
-            explanation: q.explanation,
-            loggedAt: 'Just now',
-            reviewed: false,
-          });
-        }
-      });
-
-      if (mistakesToAdd.length > 0) {
-        const existingFlashcards = JSON.parse(localStorage.getItem('exam_buddy_flashcards') || '[]');
-        localStorage.setItem('exam_buddy_flashcards', JSON.stringify([...mistakesToAdd, ...existingFlashcards]));
-        window.dispatchEvent(new Event('exam_buddy_flashcards_updated'));
-
-        const existingLogs = JSON.parse(localStorage.getItem('exam_buddy_mistakes_log') || '[]');
-        localStorage.setItem('exam_buddy_mistakes_log', JSON.stringify([...rawMistakesLog, ...existingLogs]));
-      }
-    } catch (e) {
-      console.error('Error auto-saving mistakes:', e);
-    }
-
-    setIsFinished(true);
-  };
-
-  const resetExam = () => {
-    setCurrentQuestion(0);
-    setSelectedAnswers([-1, -1, -1]);
-    setSecondsSpentPerQuestion([0, 0, 0]);
-    setTimeRemaining(180);
-    setIsFinished(false);
-    setResult(null);
-  };
-
   const formatTimer = (secs: number) => {
     const m = Math.floor(secs / 60);
     const s = secs % 60;
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
+
+  const activeQ = questions[currentQuestion];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md p-4 overflow-y-auto">
@@ -168,18 +321,18 @@ export function CompetitiveExamSimulatorModal({
               <Zap className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-lg font-bold text-theme-primary flex items-center gap-2">
+              <h3 className="text-lg font-bold text-theme-primary flex items-center gap-2 flex-wrap">
                 Competitive Exam Simulation Mode
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-700 dark:text-rose-300 font-semibold border border-rose-500/30">
-                  +4 / -1 Penalty
+                  +{positiveMarks} / {negativePenalty > 0 ? `-${negativePenalty} Penalty` : 'No Negative Marking'}
                 </span>
               </h3>
-              <p className="text-xs text-theme-muted">{examTitle}</p>
+              <p className="text-xs text-theme-muted">{effectiveTitle}</p>
             </div>
           </div>
 
           <div className="flex items-center gap-3">
-            {!isFinished && (
+            {!isFinished && !loadingQuestions && (
               <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-theme-input border border-[var(--border-card)] font-mono text-sm font-bold text-amber-400">
                 <Clock className="w-4 h-4 text-amber-400" />
                 <span>{formatTimer(timeRemaining)}</span>
@@ -192,27 +345,30 @@ export function CompetitiveExamSimulatorModal({
         </div>
 
         {/* Content */}
-        {!isFinished ? (
+        {loadingQuestions ? (
+          <div className="p-12 text-center space-y-3">
+            <Loader2 className="w-8 h-8 animate-spin text-rose-400 mx-auto" />
+            <p className="text-sm font-semibold text-theme-primary">
+              Generating {effectiveQuestionCount} exam questions for {subjectLabel}...
+            </p>
+            <p className="text-xs text-theme-muted">Calibrating timer ({effectiveDurationMins} mins) and marking engine</p>
+          </div>
+        ) : !isFinished && activeQ ? (
           <div className="p-6 space-y-6">
-            {/* Question Progress Header */}
             <div className="flex items-center justify-between text-xs text-theme-secondary">
               <span className="font-semibold text-theme-primary">
-                Question {currentQuestion + 1} of {DEFAULT_QUESTIONS.length}
+                Question {currentQuestion + 1} of {questions.length}
               </span>
               <span className="font-mono text-theme-muted">
                 Time spent on Q{currentQuestion + 1}: {secondsSpentPerQuestion[currentQuestion] || 0}s
               </span>
             </div>
 
-            {/* Question Card */}
             <div className="p-4 rounded-xl bg-theme-input/40 border border-[var(--border-card)] space-y-3">
-              <h4 className="text-sm font-bold text-theme-primary leading-relaxed">
-                {DEFAULT_QUESTIONS[currentQuestion].question}
-              </h4>
+              <h4 className="text-sm font-bold text-theme-primary leading-relaxed">{activeQ.question}</h4>
 
-              {/* Options */}
               <div className="space-y-2 pt-2">
-                {DEFAULT_QUESTIONS[currentQuestion].options.map((opt, idx) => {
+                {activeQ.options.map((opt, idx) => {
                   const isSelected = selectedAnswers[currentQuestion] === idx;
                   return (
                     <button
@@ -232,7 +388,6 @@ export function CompetitiveExamSimulatorModal({
               </div>
             </div>
 
-            {/* Bottom Controls */}
             <div className="flex items-center justify-between pt-2">
               <button
                 disabled={currentQuestion === 0}
@@ -242,7 +397,7 @@ export function CompetitiveExamSimulatorModal({
                 Previous
               </button>
 
-              {currentQuestion < DEFAULT_QUESTIONS.length - 1 ? (
+              {currentQuestion < questions.length - 1 ? (
                 <button
                   onClick={() => setCurrentQuestion((prev) => prev + 1)}
                   className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1.5"
@@ -260,39 +415,36 @@ export function CompetitiveExamSimulatorModal({
             </div>
           </div>
         ) : (
-          /* Score Result View */
           <div className="p-6 space-y-6">
             <div className="text-center p-6 rounded-2xl bg-theme-input/40 border border-[var(--border-card)] space-y-2">
               <Trophy className="w-10 h-10 text-amber-400 mx-auto mb-2" />
               <h4 className="text-2xl font-extrabold text-theme-primary">
-                Final Score: {result?.finalScore} / {result?.maxScore}
+                Final Score: {result?.finalScore ?? 0} / {result?.maxScore ?? 0}
               </h4>
               <p className="text-xs text-theme-secondary">
-                Accuracy Score: <strong className="text-emerald-600 dark:text-emerald-400">{result?.percentage}%</strong> · Speed Rating: <strong className="text-indigo-600 dark:text-indigo-400">{result?.speedRating}</strong>
+                Accuracy Score: <strong className="text-emerald-600 dark:text-emerald-400">{result?.percentage ?? 0}%</strong> · Speed Rating: <strong className="text-indigo-600 dark:text-indigo-400">{result?.speedRating ?? 'Steady Pace'}</strong>
               </p>
             </div>
 
-            {/* Metrics Breakdown */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-center">
               <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
-                <span className="text-lg font-bold text-emerald-600 dark:text-emerald-400">{result?.correctCount}</span>
-                <p className="text-[11px] text-theme-muted">Correct (+4 each)</p>
+                <span className="text-lg font-bold text-emerald-600 dark:text-emerald-400">{result?.correctCount ?? 0}</span>
+                <p className="text-[11px] text-theme-muted">Correct (+{positiveMarks} each)</p>
               </div>
               <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20">
-                <span className="text-lg font-bold text-rose-600 dark:text-rose-400">{result?.incorrectCount}</span>
-                <p className="text-[11px] text-theme-muted">Incorrect (-1 penalty)</p>
+                <span className="text-lg font-bold text-rose-600 dark:text-rose-400">{result?.incorrectCount ?? 0}</span>
+                <p className="text-[11px] text-theme-muted">Incorrect (-{negativePenalty} penalty)</p>
               </div>
               <div className="p-3 rounded-xl bg-theme-input border border-[var(--border-card)]">
-                <span className="text-lg font-bold text-theme-secondary">{result?.unattemptedCount}</span>
+                <span className="text-lg font-bold text-theme-secondary">{result?.unattemptedCount ?? 0}</span>
                 <p className="text-[11px] text-theme-muted">Unattempted</p>
               </div>
               <div className="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/20">
-                <span className="text-lg font-bold text-indigo-700 dark:text-indigo-300">{result?.avgSecondsPerQuestion}s</span>
+                <span className="text-lg font-bold text-indigo-700 dark:text-indigo-300">{result?.avgSecondsPerQuestion ?? 0}s</span>
                 <p className="text-[11px] text-theme-muted">Avg time/question</p>
               </div>
             </div>
 
-            {/* Auto-saved Mistake Notebook Alert Banner */}
             {(result?.incorrectCount || 0) > 0 && (
               <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/25 flex items-center justify-between gap-3 text-xs">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -319,10 +471,9 @@ export function CompetitiveExamSimulatorModal({
               </div>
             )}
 
-            {/* Restart Button */}
             <div className="flex items-center justify-center gap-3 pt-2">
               <button
-                onClick={resetExam}
+                onClick={() => void loadQuestions()}
                 className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-2 shadow transition-all"
               >
                 <RefreshCw className="w-4 h-4" /> Try Simulation Again

@@ -1,4 +1,8 @@
 import { createClient } from '@/lib/supabase/client';
+import { getStoredApiKeys } from '@/lib/ai-service';
+import { readScopedJson } from '@/lib/user-storage';
+import { chunkText } from '@/lib/rag-embeddings';
+import type { DocumentUploadItem } from '@/types';
 
 export type ChatScope = 'scope1_unit' | 'scope2_multi_unit' | 'scope3_subject' | 'scope4_global';
 export type ExplanationLevel = 'simple' | 'medium' | 'exam';
@@ -8,12 +12,81 @@ export interface RagContextMatch {
   documentId: string;
   content: string;
   similarity: number;
+  unitId?: string | null;
 }
 
 const isSupabaseConfigured = () => {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
   return Boolean(url && !url.includes('placeholder'));
 };
+
+function getEmbeddingApiKey(): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const openAiKeys = getStoredApiKeys('openai');
+  if (openAiKeys.length > 0 && openAiKeys[0].startsWith('sk-')) return openAiKeys[0];
+  const geminiKeys = getStoredApiKeys('gemini');
+  if (geminiKeys.length > 0 && geminiKeys[0].startsWith('AIza')) return geminiKeys[0];
+  return undefined;
+}
+
+/**
+ * Searches user's locally cached uploaded documents (`rawText`) by keyword overlap
+ * when Supabase pgvector returns no matches or is offline.
+ */
+function searchLocalDocumentChunks(
+  prompt: string,
+  subjectId?: string,
+  unitIds?: string[]
+): RagContextMatch[] {
+  if (typeof window === 'undefined') return [];
+
+  try {
+    const docs = readScopedJson<DocumentUploadItem[]>('exam_buddy_documents', []);
+    if (!Array.isArray(docs) || docs.length === 0) return [];
+
+    const filteredDocs = docs.filter((d) => {
+      if (!d.rawText || d.rawText.trim().length < 20) return false;
+      if (subjectId && d.subjectId && d.subjectId !== subjectId) return false;
+      if (unitIds && unitIds.length > 0 && d.unitTitle) {
+        const titleLower = d.unitTitle.toLowerCase();
+        if (!unitIds.some((u) => titleLower.includes(u.toLowerCase()))) return false;
+      }
+      return true;
+    });
+
+    const queryTokens = prompt
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((t) => t.length >= 3);
+
+    const scored: RagContextMatch[] = [];
+
+    for (const doc of filteredDocs) {
+      const chunks = chunkText(doc.rawText || '', 800, 100);
+      chunks.forEach((chunk, idx) => {
+        const lower = chunk.toLowerCase();
+        let hits = 0;
+        for (const tok of queryTokens) {
+          if (lower.includes(tok)) hits++;
+        }
+        if (hits > 0 || queryTokens.length === 0) {
+          const score = queryTokens.length > 0 ? Math.min(0.98, 0.45 + (hits / queryTokens.length) * 0.5) : 0.5;
+          scored.push({
+            id: `${doc.id}-local-${idx}`,
+            documentId: doc.title || doc.id,
+            content: `[From Uploaded Document: ${doc.title}]\n${chunk}`,
+            similarity: score,
+          });
+        }
+      });
+    }
+
+    return scored.sort((a, b) => b.similarity - a.similarity).slice(0, 5);
+  } catch {
+    return [];
+  }
+}
 
 /**
  * Returns syllabus-grounded curriculum context fallback for core subjects
@@ -77,7 +150,6 @@ export function getCurriculumFallbackContext(prompt: string, subjectId?: string)
     ];
   }
 
-  // Extract file name from prompt if present
   const fileMatch = prompt.match(/([a-zA-Z0-9_\-]+\.(pdf|pptx|ppt|docx|doc|txt))/i);
   const docName = fileMatch ? fileMatch[1] : 'Requested Study Notes';
 
@@ -89,35 +161,44 @@ export function getCurriculumFallbackContext(prompt: string, subjectId?: string)
 1. Overview & Core Definitions covering key concepts of ${docName}.
 2. Core Architecture, Principles, and Foundational Theory.
 3. 5/10-Mark Exam Answer Structure (Definition -> Principles -> Key Concepts -> Applications).`,
-      similarity: 0.90,
+      similarity: 0.9,
     },
   ];
 }
 
 /**
- * Performs 4-Scope RAG similarity search against Supabase document chunks using pgvector
+ * Performs 4-Scope RAG similarity search against Supabase document chunks using pgvector,
+ * with local document text search and curriculum fallback.
  */
 export async function retrieveRagContext(
   prompt: string,
   scope: ChatScope,
   subjectId?: string,
-  unitId?: string
+  unitId?: string,
+  unitIds?: string[]
 ): Promise<RagContextMatch[]> {
+  const effectiveUnitIds = unitIds && unitIds.length > 0 ? unitIds : unitId ? [unitId] : undefined;
+
   if (!isSupabaseConfigured()) {
-    console.warn('[Exam-Buddy RAG] Running in mock context mode. Generating topic-matched RAG context.');
-    return getCurriculumFallbackContext(prompt, subjectId);
+    const localMatches = searchLocalDocumentChunks(
+      prompt,
+      scope === 'scope4_global' ? undefined : subjectId,
+      scope === 'scope1_unit' || scope === 'scope2_multi_unit' ? effectiveUnitIds : undefined
+    );
+    return localMatches.length > 0 ? localMatches : getCurriculumFallbackContext(prompt, subjectId);
   }
 
   try {
     const supabase = createClient();
 
-    // 1. Generate query embedding vector
+    // 1. Generate query embedding vector using user's configured embedding key when available
     const vectorResponse = await fetch('/api/ingest-pdf', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         rawText: prompt,
         documentId: 'query',
+        apiKey: getEmbeddingApiKey(),
       }),
     });
 
@@ -125,50 +206,74 @@ export async function retrieveRagContext(
     const queryEmbedding = vectorData.sections?.[0]?.embedding;
 
     if (!queryEmbedding) {
-      console.warn('[Exam-Buddy RAG] Query embedding generation failed, using syllabus fallback');
-      return getCurriculumFallbackContext(prompt, subjectId);
+      const localMatches = searchLocalDocumentChunks(prompt, subjectId, effectiveUnitIds);
+      return localMatches.length > 0 ? localMatches : getCurriculumFallbackContext(prompt, subjectId);
     }
 
     // 2. Determine RPC filter arguments based on Scope
     let filterSubject: string | null = subjectId || null;
     let filterUnit: string | null = unitId || null;
 
-    if (scope === 'scope3_subject') {
-      filterUnit = null; // Search all units of this subject
+    if (scope === 'scope2_multi_unit') {
+      // Query across subject and filter client-side across selected unitIds
+      filterUnit = null;
+    } else if (scope === 'scope3_subject') {
+      filterUnit = null;
     } else if (scope === 'scope4_global' || prompt.match(/([a-zA-Z0-9_\-]+\.(pdf|pptx|ppt|docx|doc|txt))/i)) {
-      filterSubject = null; // Search all subjects globally if document name present
+      filterSubject = null;
       filterUnit = null;
     }
 
-    // 3. Query match_document_sections RPC function in Supabase pgvector
+    const matchCount = scope === 'scope2_multi_unit' && effectiveUnitIds && effectiveUnitIds.length > 0 ? 15 : 5;
+
     const { data, error } = await supabase.rpc('match_document_sections', {
       query_embedding: queryEmbedding,
-      match_threshold: 0.2,
-      match_count: 5,
+      match_threshold: 0.15,
+      match_count: matchCount,
       filter_subject_id: filterSubject,
       filter_unit_id: filterUnit,
     });
 
-    if (error) {
-      console.warn('[Exam-Buddy RAG] RPC match_document_sections error:', error);
-      return getCurriculumFallbackContext(prompt, subjectId);
+    if (!error && Array.isArray(data) && data.length > 0) {
+      let rows = data as Array<{
+        id: string;
+        document_id: string;
+        content: string;
+        similarity: number;
+        unit_id?: string | null;
+      }>;
+
+      if (scope === 'scope2_multi_unit' && effectiveUnitIds && effectiveUnitIds.length > 0) {
+        const unitScoped = rows.filter(
+          (r) => !r.unit_id || effectiveUnitIds.includes(String(r.unit_id))
+        );
+        if (unitScoped.length > 0) rows = unitScoped.slice(0, 5);
+      }
+
+      return rows.slice(0, 5).map((d) => ({
+        id: d.id,
+        documentId: d.document_id,
+        content: d.content,
+        similarity: d.similarity,
+        unitId: d.unit_id ?? null,
+      }));
     }
 
-    if (!data || data.length === 0) {
-      console.log('[Exam-Buddy RAG] No high-similarity chunks in DB yet, using syllabus context');
-      return getCurriculumFallbackContext(prompt, subjectId);
+    // Fallback to searching local uploaded documents' extracted text before generic mock context
+    const localMatches = searchLocalDocumentChunks(
+      prompt,
+      scope === 'scope4_global' ? undefined : subjectId,
+      scope === 'scope1_unit' || scope === 'scope2_multi_unit' ? effectiveUnitIds : undefined
+    );
+    if (localMatches.length > 0) {
+      return localMatches;
     }
 
-    console.log(`[Exam-Buddy RAG] Successfully retrieved ${data.length} chunks from Supabase pgvector!`);
-    return data.map((d: any) => ({
-      id: d.id,
-      documentId: d.document_id,
-      content: d.content,
-      similarity: d.similarity,
-    })) as RagContextMatch[];
+    return getCurriculumFallbackContext(prompt, subjectId);
   } catch (err) {
     console.error('[Exam-Buddy RAG] Retrieval error:', err);
-    return getCurriculumFallbackContext(prompt, subjectId);
+    const localMatches = searchLocalDocumentChunks(prompt, subjectId, effectiveUnitIds);
+    return localMatches.length > 0 ? localMatches : getCurriculumFallbackContext(prompt, subjectId);
   }
 }
 

@@ -340,6 +340,7 @@ $$;
 -- ROW LEVEL SECURITY (RLS) POLICIES
 -- ====================================================================
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.user_logins ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.subjects ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.units ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.documents ENABLE ROW LEVEL SECURITY;
@@ -361,6 +362,18 @@ DROP POLICY IF EXISTS "Users can insert own profile" ON public.profiles;
 CREATE POLICY "Users can insert own profile" ON public.profiles FOR INSERT WITH CHECK (auth.uid() = id);
 DROP POLICY IF EXISTS "Users can update own profile" ON public.profiles;
 CREATE POLICY "Users can update own profile" ON public.profiles FOR UPDATE USING (auth.uid() = id);
+
+-- User Logins: Users can view and record their own login history
+DROP POLICY IF EXISTS "Users can view own login history" ON public.user_logins;
+CREATE POLICY "Users can view own login history" ON public.user_logins FOR SELECT USING (auth.uid() = user_id);
+DROP POLICY IF EXISTS "Users can insert own login history" ON public.user_logins;
+CREATE POLICY "Users can insert own login history" ON public.user_logins FOR INSERT WITH CHECK (auth.uid() = user_id);
+
+-- Campus Cohorts: Authenticated students can read and register cohorts
+DROP POLICY IF EXISTS "Authenticated students can manage cohorts" ON public.campus_cohorts;
+CREATE POLICY "Authenticated students can manage cohorts" ON public.campus_cohorts FOR ALL
+  USING (auth.uid() IS NOT NULL)
+  WITH CHECK (auth.uid() IS NOT NULL);
 
 -- Subjects & Units: Strictly per-user
 DROP POLICY IF EXISTS "Subjects are viewable by all" ON public.subjects;
@@ -408,8 +421,20 @@ DROP POLICY IF EXISTS "Users manage own study tasks" ON public.study_tasks;
 CREATE POLICY "Users manage own study tasks" ON public.study_tasks FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
 
 -- Mistake Notebook: Personal error logs
+ALTER TABLE public.mistake_notebook
+  ADD COLUMN IF NOT EXISTS subject_code TEXT DEFAULT 'GEN',
+  ADD COLUMN IF NOT EXISTS topic_name TEXT DEFAULT 'General';
+
 DROP POLICY IF EXISTS "Users manage own mistake notebook" ON public.mistake_notebook;
-CREATE POLICY "Users manage own mistake notebook" ON public.mistake_notebook FOR ALL USING (auth.uid() = user_id OR user_id IS NULL);
+CREATE POLICY "Users manage own mistake notebook" ON public.mistake_notebook FOR ALL
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+-- Quizzes: Per-user quiz scores & history
+DROP POLICY IF EXISTS "Users manage own quizzes" ON public.quizzes;
+CREATE POLICY "Users manage own quizzes" ON public.quizzes FOR ALL
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
 
 -- Google Drive Integration (BYOS) Connections
 CREATE TABLE IF NOT EXISTS public.user_drive_connections (
@@ -585,6 +610,105 @@ CREATE POLICY "Senders can delete own messages" ON public.friend_messages
 DO $$
 BEGIN
   ALTER PUBLICATION supabase_realtime ADD TABLE public.friend_messages;
+EXCEPTION WHEN OTHERS THEN
+  NULL;
+END $$;
+
+-- ====================================================================
+-- 18. AI Tutor Chat History Table (Per-user persistent conversations)
+-- ====================================================================
+CREATE TABLE IF NOT EXISTS public.chat_messages (
+  id TEXT PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+  content TEXT NOT NULL,
+  model TEXT,
+  latency_ms INT,
+  rag_sources_count INT DEFAULT 0,
+  subject_id TEXT,
+  scope TEXT DEFAULT 'scope1_unit',
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS chat_messages_user_created_idx ON public.chat_messages (user_id, created_at ASC);
+ALTER TABLE public.chat_messages ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Users manage own chat messages" ON public.chat_messages;
+CREATE POLICY "Users manage own chat messages" ON public.chat_messages FOR ALL
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+-- ====================================================================
+-- 19. YouTube AI Lecture Workspaces Table (Per-user cloud sync)
+-- ====================================================================
+CREATE TABLE IF NOT EXISTS public.lecture_workspaces (
+  id TEXT PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  video_id TEXT NOT NULL,
+  youtube_url TEXT NOT NULL,
+  title TEXT NOT NULL,
+  thumbnail_url TEXT,
+  duration_sec INT DEFAULT 3600,
+  last_watched_timestamp_sec INT DEFAULT 0,
+  completion_percent INT DEFAULT 0,
+  subject_name TEXT,
+  topic_title TEXT,
+  unit_title TEXT,
+  bookmarks JSONB DEFAULT '[]'::jsonb,
+  notes JSONB DEFAULT '[]'::jsonb,
+  chat_history JSONB DEFAULT '[]'::jsonb,
+  updated_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE(user_id, video_id)
+);
+
+ALTER TABLE public.lecture_workspaces ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Users manage own lecture workspaces" ON public.lecture_workspaces;
+CREATE POLICY "Users manage own lecture workspaces" ON public.lecture_workspaces FOR ALL
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+-- ====================================================================
+-- 20. Real-Time 1v1 Peer Quiz Battles Table
+-- ====================================================================
+CREATE TABLE IF NOT EXISTS public.peer_battles (
+  room_code TEXT PRIMARY KEY,
+  host_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  host_name TEXT NOT NULL,
+  guest_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  guest_name TEXT,
+  subject_name TEXT DEFAULT 'Computer Science',
+  questions JSONB NOT NULL DEFAULT '[]'::jsonb,
+  host_score INT DEFAULT 0,
+  guest_score INT DEFAULT 0,
+  host_progress INT DEFAULT 0,
+  guest_progress INT DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'active', 'finished')),
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.peer_battles ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Authenticated students can view peer battles" ON public.peer_battles;
+CREATE POLICY "Authenticated students can view peer battles" ON public.peer_battles
+  FOR SELECT USING (auth.uid() IS NOT NULL);
+
+DROP POLICY IF EXISTS "Authenticated students can create peer battles" ON public.peer_battles;
+CREATE POLICY "Authenticated students can create peer battles" ON public.peer_battles
+  FOR INSERT WITH CHECK (auth.uid() = host_id);
+
+DROP POLICY IF EXISTS "Battle participants can update peer battles" ON public.peer_battles;
+CREATE POLICY "Battle participants can update peer battles" ON public.peer_battles
+  FOR UPDATE USING (
+    auth.uid() = host_id
+    OR auth.uid() = guest_id
+    OR (status = 'waiting' AND guest_id IS NULL)
+  );
+
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.peer_battles;
 EXCEPTION WHEN OTHERS THEN
   NULL;
 END $$;
