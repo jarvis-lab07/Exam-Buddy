@@ -24,6 +24,7 @@ import {
   upsertDocumentToCloud,
   deleteDocumentFromCloud,
 } from "@/lib/db-service";
+import { deleteCardsForSubject } from "@/lib/mock-interview-service";
 
 export default function UploadPage() {
   const { user } = useAuth();
@@ -75,22 +76,30 @@ export default function UploadPage() {
       isShared: Boolean(item.isShared),
     };
 
-    setDocuments((prev) => {
-      const updated = [sanitizedItem, ...prev];
-      writeScopedJson("exam_buddy_documents", updated);
-      window.dispatchEvent(new Event("exam_buddy_documents_updated"));
-      return updated;
-    });
+    const updated = [sanitizedItem, ...documents];
+    setDocuments(updated);
+    writeScopedJson("exam_buddy_documents", updated);
+    window.dispatchEvent(new Event("exam_buddy_documents_updated"));
     void upsertDocumentToCloud(sanitizedItem);
   };
 
   const handleDeleteDocument = (id: string) => {
-    setDocuments((prev) => {
-      const updated = prev.filter((d) => d.id !== id);
-      writeScopedJson("exam_buddy_documents", updated);
-      window.dispatchEvent(new Event("exam_buddy_documents_updated"));
-      return updated;
-    });
+    const deletedDoc = documents.find((d) => d.id === id);
+    const updated = documents.filter((d) => d.id !== id);
+    setDocuments(updated);
+    writeScopedJson("exam_buddy_documents", updated);
+    window.dispatchEvent(new Event("exam_buddy_documents_updated"));
+
+    if (deletedDoc && deletedDoc.category === "Mock Interview / Shortlist") {
+      const hasRemainingMockForSubject = updated.some(
+        (d) =>
+          d.subjectId === deletedDoc.subjectId &&
+          d.category === "Mock Interview / Shortlist"
+      );
+      if (!hasRemainingMockForSubject) {
+        deleteCardsForSubject(deletedDoc.subjectId, true);
+      }
+    }
     void deleteDocumentFromCloud(id);
   };
 

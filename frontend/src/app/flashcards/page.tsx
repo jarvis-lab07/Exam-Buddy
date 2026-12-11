@@ -37,6 +37,7 @@ import {
   SubjectMasteryStat,
   purgeCorruptedFlashcards,
   isCorruptedQuestion,
+  isLegacyPrecodedCard,
   deleteCardsForSubject,
 } from "@/lib/mock-interview-service";
 import { Trash2 } from "lucide-react";
@@ -86,12 +87,7 @@ function FlashcardsContent() {
   const loadCards = useCallback(() => {
     try {
       const cleaned = purgeCorruptedFlashcards();
-      if (cleaned.length > 0) {
-        setAllCards(cleaned);
-      } else {
-        const stored = readScopedJson<Flashcard[]>("exam_buddy_flashcards", []);
-        setAllCards(stored.filter((c) => !isCorruptedQuestion(c.question) && !isCorruptedQuestion(c.answer)));
-      }
+      setAllCards(cleaned);
     } catch (e) {
       console.error(e);
       setAllCards([]);
@@ -103,12 +99,14 @@ function FlashcardsContent() {
     void fetchFlashcardsFromCloud().then((cloud) => {
       if (cloud !== null) {
         const localNow = readScopedJson<Flashcard[]>("exam_buddy_flashcards", []);
-        const cloudIds = new Set(cloud.map((c) => c.id));
+        const cleanCloud = cloud.filter((c) => !isLegacyPrecodedCard(c));
+        const cloudIds = new Set(cleanCloud.map((c) => c.id));
         const cloudKeys = new Set(
-          cloud.map((c) => `${c.subjectId}::${c.question.trim().toLowerCase()}`)
+          cleanCloud.map((c) => `${c.subjectId}::${c.question.trim().toLowerCase()}`)
         );
         const unsyncedLocalMock = localNow.filter(
           (c) =>
+            !isLegacyPrecodedCard(c) &&
             (c.isMockInterview || c.deckType === "mock-interview") &&
             !cloudIds.has(c.id) &&
             !cloudKeys.has(`${c.subjectId}::${c.question.trim().toLowerCase()}`)
@@ -116,7 +114,7 @@ function FlashcardsContent() {
         if (unsyncedLocalMock.length > 0) {
           void upsertFlashcardsToCloud(unsyncedLocalMock);
         }
-        const merged = [...unsyncedLocalMock, ...cloud];
+        const merged = [...unsyncedLocalMock, ...cleanCloud];
         writeScopedJson("exam_buddy_flashcards", merged);
         setAllCards(merged);
         window.dispatchEvent(new Event("exam_buddy_flashcards_updated"));
@@ -133,8 +131,14 @@ function FlashcardsContent() {
 
   // Determine active deck cards based on mode
   const activeDeckCards = useMemo(() => {
+    const userSubjectIds = new Set(userSubjects.map((s) => s.id));
     if (appMode === "mock-interview") {
-      let cards = allCards.filter((c) => c.isMockInterview || c.deckType === "mock-interview");
+      let cards = allCards.filter(
+        (c) =>
+          (c.isMockInterview || c.deckType === "mock-interview") &&
+          !isLegacyPrecodedCard(c) &&
+          userSubjectIds.has(c.subjectId)
+      );
 
       // Filter by subject if not random
       if (selectedSubjectFilter !== "all-random") {
@@ -149,12 +153,21 @@ function FlashcardsContent() {
       return cards;
     } else {
       return allCards.filter((card) => {
+        if (isLegacyPrecodedCard(card)) return false;
+        if (
+          card.subjectId !== "all-viva" &&
+          card.subjectId !== "general" &&
+          userSubjectIds.size > 0 &&
+          !userSubjectIds.has(card.subjectId)
+        ) {
+          return false;
+        }
         if (selectedDeckId === "all") return true;
         if (selectedDeckId === "deck-mistakes") return card.deckType === "mistake-notebook";
         return card.subjectId === selectedDeckId;
       });
     }
-  }, [allCards, appMode, selectedSubjectFilter, showUnmasteredOnly, selectedDeckId]);
+  }, [allCards, userSubjects, appMode, selectedSubjectFilter, showUnmasteredOnly, selectedDeckId]);
 
   const currentCard = activeDeckCards[currentIndex] || activeDeckCards[0];
 

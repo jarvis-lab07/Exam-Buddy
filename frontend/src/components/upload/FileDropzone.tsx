@@ -112,19 +112,10 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
     return () => window.removeEventListener("exam_buddy_subjects_updated", loadSubjects);
   }, [user]);
 
-  const selectedSubject: Subject =
+  const selectedSubject: Subject | null =
     subjects.find((s) => s.id === selectedSubjectId) ||
-    subjects[0] || {
-      id: "subj-default",
-      name: "Subject 1",
-      code: "SUB101",
-      color: "#6366F1",
-      accentColor: "#6366F1",
-      degree: "Engineering",
-      semesterOrYear: "Current",
-      examDate: "Saturday",
-      units: [],
-    };
+    subjects[0] ||
+    null;
 
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
@@ -150,6 +141,10 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
   };
 
   const processFile = async (file: File) => {
+    if (!selectedSubject) {
+      setIsSetupModalOpen(true);
+      return;
+    }
     setCurrentFileName(file.name);
     const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
     setCurrentFileSize(`${sizeMb} MB`);
@@ -353,6 +348,10 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
   };
 
   const handleProcessPastedQuestions = async () => {
+    if (!selectedSubject) {
+      setIsSetupModalOpen(true);
+      return;
+    }
     if (!pastedQuestionsText.trim() || stage !== "idle") return;
     const questions = parseQuestionsFromRawText(pastedQuestionsText);
     if (questions.length === 0) return;
@@ -629,7 +628,37 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
       </div>
 
       {/* Main Drag & Drop Zone or Direct Paste Zone */}
-      {uploadTab === "paste" ? (
+      {!selectedSubject ? (
+        <div className="p-8 rounded-2xl border-2 border-dashed border-amber-500/35 bg-amber-500/5 text-center space-y-4">
+          <div className="p-3 rounded-2xl bg-amber-500/15 text-amber-400 border border-amber-500/30 w-fit mx-auto">
+            <BookOpen className="w-7 h-7" />
+          </div>
+          <div className="space-y-1 max-w-md mx-auto">
+            <h4 className="text-sm font-bold text-[var(--text-primary)]">
+              Create a Subject First
+            </h4>
+            <p className="text-xs text-[var(--text-muted)]">
+              Exam-Buddy links every uploaded note and viva flashcard strictly to your own subjects—never precoded demo subjects. Add a subject to start uploading.
+            </p>
+          </div>
+          <div className="flex items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => setIsSetupModalOpen(true)}
+              className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold flex items-center gap-1.5 transition-colors"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Configure My Subjects</span>
+            </button>
+            <Link
+              href="/subjects"
+              className="px-4 py-2 rounded-xl bg-[var(--input-bg)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-card)] text-xs font-semibold transition-colors"
+            >
+              Go to Subjects &amp; Units
+            </Link>
+          </div>
+        </div>
+      ) : uploadTab === "paste" ? (
         <div className="glass-card p-5 rounded-2xl border border-[var(--border-card)] bg-[var(--bg-elevated)] space-y-4">
           <div className="space-y-1">
             <h4 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
@@ -889,38 +918,40 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
       />
 
       {/* Mock Interview Question Review Modal */}
-      <MockInterviewQuestionReviewModal
-        isOpen={reviewModal.isOpen}
-        onClose={() => setReviewModal((prev) => ({ ...prev, isOpen: false }))}
-        subject={selectedSubject}
-        initialText={reviewModal.initialText}
-        isScannedPdf={reviewModal.isScannedPdf}
-        onSuccess={(cards) => {
-          setVivaSuccessNotice({
-            count: cards.length,
-            subjectName: selectedSubject.name,
-          });
-          const newItem: DocumentUploadItem = {
-            id: `doc-review-${Date.now()}`,
-            title: `${selectedSubject.name} - Shortlist Viva Questions (${cards.length} Qs)`,
-            subjectId: selectedSubject.id,
-            subjectName: selectedSubject.name,
-            subjectCode: selectedSubject.code,
-            subjectColor: selectedSubject.color,
-            unitTitle: "Shortlist Questions Module",
-            fileType: "notes",
-            fileSize: "Validated Document",
-            category: "Mock Interview / Shortlist",
-            status: "vectorized",
-            uploadDate: "Just now",
-            pages: 1,
-            vectorCount: cards.length * 8,
-            summary: `Parsed and validated ${cards.length} viva questions for ${selectedSubject.name}.`,
-            keyTopics: [selectedSubject.name, "Mock Interview", "Oral Viva"],
-          };
-          onFileUploaded(newItem);
-        }}
-      />
+      {selectedSubject && (
+        <MockInterviewQuestionReviewModal
+          isOpen={reviewModal.isOpen}
+          onClose={() => setReviewModal((prev) => ({ ...prev, isOpen: false }))}
+          subject={selectedSubject}
+          initialText={reviewModal.initialText}
+          isScannedPdf={reviewModal.isScannedPdf}
+          onSuccess={(cards) => {
+            setVivaSuccessNotice({
+              count: cards.length,
+              subjectName: selectedSubject.name,
+            });
+            const newItem: DocumentUploadItem = {
+              id: `doc-review-${Date.now()}`,
+              title: `${selectedSubject.name} - Shortlist Viva Questions (${cards.length} Qs)`,
+              subjectId: selectedSubject.id,
+              subjectName: selectedSubject.name,
+              subjectCode: selectedSubject.code,
+              subjectColor: selectedSubject.color,
+              unitTitle: "Shortlist Questions Module",
+              fileType: "notes",
+              fileSize: "Validated Document",
+              category: "Mock Interview / Shortlist",
+              status: "vectorized",
+              uploadDate: "Just now",
+              pages: 1,
+              vectorCount: cards.length * 8,
+              summary: `Parsed and validated ${cards.length} viva questions for ${selectedSubject.name}.`,
+              keyTopics: [selectedSubject.name, "Mock Interview", "Oral Viva"],
+            };
+            onFileUploaded(newItem);
+          }}
+        />
+      )}
     </div>
   );
 }
