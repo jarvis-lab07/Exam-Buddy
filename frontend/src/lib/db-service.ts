@@ -813,12 +813,58 @@ export function buildCohortKey(
       .toLowerCase()
       .replace(/[^a-z0-9]/g, '')
       .trim();
-  const c = norm(college);
-  const b = norm(branch);
-  const d = norm((division || '').replace(/^\s*div(?:ision)?\s*/i, ''));
-  const y = norm(year);
+
+  const normalizeCollege = (v?: string) => norm(v);
+
+  const normalizeBranch = (v?: string) => {
+    const raw = norm(v);
+    if (!raw) return '';
+    if (raw === 'comp' || raw === 'compengg' || raw === 'computerengg') return 'computerengineering';
+    if (raw === 'cse' || raw === 'cs') return 'computerscience';
+    if (raw === 'it' || raw === 'infotech') return 'informationtechnology';
+    if (raw === 'aids' || raw === 'aiandds') return 'artificialintelligencedatascience';
+    if (raw === 'entc' || raw === 'extc' || raw === 'ece') return 'electronicsandtelecommunication';
+    if (raw === 'mech' || raw === 'mechengg') return 'mechanicalengineering';
+    return raw;
+  };
+
+  const normalizeDivision = (v?: string) =>
+    norm((v || '').replace(/^\s*(?:div(?:ision)?|sec(?:tion)?|batch)\s*[-:]?\s*/i, ''));
+
+  const normalizeYear = (v?: string) => {
+    const raw = norm(v);
+    if (!raw) return '';
+    if (raw === 'fe' || raw === '1' || raw === 'year1' || raw === 'firstyear') return '1styear';
+    if (raw === 'se' || raw === '2' || raw === 'year2' || raw === 'secondyear') return '2ndyear';
+    if (raw === 'te' || raw === '3' || raw === 'year3' || raw === 'thirdyear') return '3rdyear';
+    if (raw === 'be' || raw === '4' || raw === 'year4' || raw === 'fourthyear' || raw === 'finalyear') return '4thyear';
+    return raw;
+  };
+
+  const c = normalizeCollege(college);
+  const b = normalizeBranch(branch);
+  const d = normalizeDivision(division);
+  const y = normalizeYear(year);
   if (!c || !b || !d || !y) return '';
   return `${c}|${b}|${d}|${y}`;
+}
+
+function extractSemesterInt(val?: string | number | null): number {
+  if (typeof val === 'number' && Number.isFinite(val) && val >= 1 && val <= 12) {
+    return Math.round(val);
+  }
+  const match = String(val || '').match(/\d+/);
+  if (match) {
+    const num = parseInt(match[0], 10);
+    if (num >= 1 && num <= 12) return num;
+  }
+  return 1;
+}
+
+export interface UpsertProfileResult {
+  ok: boolean;
+  cohortKey: string;
+  error?: string;
 }
 
 export async function upsertProfileToCloud(profile: {
@@ -833,53 +879,103 @@ export async function upsertProfileToCloud(profile: {
   division?: string;
   year?: string;
   semester?: string;
+  prnNumber?: string;
   dailyGoal?: number;
 }): Promise<boolean> {
-  if (!isSupabaseConfigured()) return false;
+  const res = await upsertProfileToCloudDetailed(profile);
+  return res.ok;
+}
+
+export async function upsertProfileToCloudDetailed(profile: {
+  name?: string;
+  email?: string;
+  username?: string;
+  avatarUrl?: string;
+  avatar?: string;
+  college?: string;
+  branch?: string;
+  department?: string;
+  division?: string;
+  year?: string;
+  semester?: string;
+  prnNumber?: string;
+  dailyGoal?: number;
+}): Promise<UpsertProfileResult> {
+  const branchVal = (profile.branch || profile.department || '').trim();
+  const collegeVal = (profile.college || '').trim();
+  const divVal = (profile.division || '').trim();
+  const yearVal = (profile.year || '').trim();
+  const cohortKey = buildCohortKey(collegeVal, branchVal, divVal, yearVal);
+
+  if (!isSupabaseConfigured()) {
+    return { ok: false, cohortKey, error: 'Supabase is not configured.' };
+  }
 
   try {
     const supabase = createClient();
     const { data: userData } = await supabase.auth.getUser();
     const user = userData.user;
-    if (!user) return false;
+    if (!user) {
+      return { ok: false, cohortKey, error: 'Not signed in with a cloud account.' };
+    }
 
-    const branchVal = (profile.branch || profile.department || '').trim();
-    const collegeVal = (profile.college || '').trim();
-    const divVal = (profile.division || '').trim();
-    const yearVal = (profile.year || '').trim();
-    const cohortKey = buildCohortKey(collegeVal, branchVal, divVal, yearVal);
     const handleVal =
       profile.username ||
       (user.email ? `@${user.email.split('@')[0]}` : `@student_${user.id.slice(0, 6)}`);
 
-    const { error } = await supabase.from('profiles').upsert(
-      {
-        id: user.id,
-        full_name: profile.name || user.user_metadata?.full_name || 'Student',
-        handle: handleVal,
-        avatar_url:
-          profile.avatarUrl ||
-          profile.avatar ||
-          user.user_metadata?.avatar_url ||
-          user.user_metadata?.picture ||
-          null,
-        college_name: collegeVal,
-        department: branchVal,
-        branch: branchVal,
-        division: divVal,
-        year_or_semester: yearVal,
-        semester: profile.semester || '',
-        cohort_key: cohortKey,
-        daily_goal_minutes: profile.dailyGoal || 60,
-        last_active_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'id' }
-    );
+    const basePayload = {
+      id: user.id,
+      full_name: profile.name || user.user_metadata?.full_name || 'Student',
+      handle: handleVal,
+      avatar_url:
+        profile.avatarUrl ||
+        profile.avatar ||
+        user.user_metadata?.avatar_url ||
+        user.user_metadata?.picture ||
+        null,
+      college_name: collegeVal,
+      department: branchVal,
+      branch: branchVal,
+      division: divVal,
+      year_or_semester: yearVal,
+      cohort_key: cohortKey,
+      last_active_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+
+    // Attempt full upsert first (supports text semester + daily_goal_minutes)
+    const fullPayload: Record<string, unknown> = {
+      ...basePayload,
+      semester: profile.semester || '',
+      daily_goal_minutes: profile.dailyGoal || 60,
+    };
+
+    let { error } = await supabase.from('profiles').upsert(fullPayload, { onConflict: 'id' });
+
+    // Retry with integer semester / without optional columns if live DB schema uses legacy types
+    if (error) {
+      const msg = (error.message || '').toLowerCase();
+      if (msg.includes('invalid input syntax for type integer') || error.code === '22P02') {
+        const retryInt = await supabase.from('profiles').upsert(
+          {
+            ...basePayload,
+            semester: extractSemesterInt(profile.semester),
+            daily_goal_minutes: profile.dailyGoal || 60,
+          },
+          { onConflict: 'id' }
+        );
+        error = retryInt.error;
+      }
+
+      if (error && (error.message?.toLowerCase().includes('column') || error.code === 'PGRST204')) {
+        const retryBase = await supabase.from('profiles').upsert(basePayload, { onConflict: 'id' });
+        error = retryBase.error;
+      }
+    }
 
     if (error) {
       console.warn('[Exam-Buddy] upsertProfileToCloud error:', error);
-      return false;
+      return { ok: false, cohortKey, error: error.message };
     }
 
     // Ensure campus_cohorts entry exists for this class/div/branch/college
@@ -897,10 +993,10 @@ export async function upsertProfileToCloud(profile: {
       } catch {}
     }
 
-    return true;
-  } catch (err) {
+    return { ok: true, cohortKey };
+  } catch (err: any) {
     console.warn('[Exam-Buddy] upsertProfileToCloud exception:', err);
-    return false;
+    return { ok: false, cohortKey, error: err?.message || 'Failed to save profile' };
   }
 }
 
@@ -977,10 +1073,9 @@ export async function syncGoogleUserToDatabase(user: any) {
       const br = existingProf?.branch || existingProf?.department || user.user_metadata?.branch || user.user_metadata?.department || '';
       const div = existingProf?.division || user.user_metadata?.division || '';
       const yr = existingProf?.year_or_semester || user.user_metadata?.currentYear || user.user_metadata?.current_year || '';
-      const sem = existingProf?.semester || user.user_metadata?.semester || '';
       const cohortKey = buildCohortKey(col, br, div, yr);
 
-      await supabase.from('profiles').upsert(
+      const { error: syncErr } = await supabase.from('profiles').upsert(
         {
           id: user.id,
           full_name: existingProf?.full_name || fullName,
@@ -991,13 +1086,15 @@ export async function syncGoogleUserToDatabase(user: any) {
           branch: br,
           division: div,
           year_or_semester: yr,
-          semester: sem,
           cohort_key: cohortKey,
           last_active_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         },
         { onConflict: 'id' }
       );
+      if (syncErr) {
+        console.warn('[Exam-Buddy] Profile sync warning:', syncErr.message);
+      }
 
       await supabase.from('user_logins').insert({
         user_id: user.id,

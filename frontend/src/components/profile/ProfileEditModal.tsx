@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   User,
   GraduationCap,
@@ -8,21 +8,28 @@ import {
   X,
   CheckCircle2,
   Sparkles,
-  Mail,
-  Layers,
-  FileText,
-  Calendar,
   LogOut,
   Clock,
   Flame,
-  BookOpen,
   Cloud,
   ExternalLink,
+  Users,
+  UserPlus,
+  Loader2,
+  AlertTriangle,
+  Wand2,
 } from "lucide-react";
 import { UserProfile } from "@/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { createClient } from "@/lib/supabase/client";
-import { upsertProfileToCloud } from "@/lib/db-service";
+import { buildCohortKey, upsertProfileToCloudDetailed } from "@/lib/db-service";
+import {
+  autoConnectSameClassmates,
+  CohortDirectoryItem,
+  fetchClassmatesByCohortKey,
+  fetchExistingCohortDirectory,
+  RegisteredStudentProfile,
+} from "@/lib/cohort-service";
 import { isDriveConnectedInStorage } from "@/lib/google-drive-service";
 
 interface ProfileEditModalProps {
@@ -32,50 +39,255 @@ interface ProfileEditModalProps {
   onSave: (updated: UserProfile) => void;
 }
 
+const SEMESTER_OPTIONS: Array<{ label: string; value: string; year: string; num: string }> = [
+  { label: "Semester 1 (1st Year)", value: "Semester 1 (1st Year)", year: "1st Year", num: "1" },
+  { label: "Semester 2 (1st Year)", value: "Semester 2 (1st Year)", year: "1st Year", num: "2" },
+  { label: "Semester 3 (2nd Year)", value: "Semester 3 (2nd Year)", year: "2nd Year", num: "3" },
+  { label: "Semester 4 (2nd Year)", value: "Semester 4 (2nd Year)", year: "2nd Year", num: "4" },
+  { label: "Semester 5 (3rd Year)", value: "Semester 5 (3rd Year)", year: "3rd Year", num: "5" },
+  { label: "Semester 6 (3rd Year)", value: "Semester 6 (3rd Year)", year: "3rd Year", num: "6" },
+  { label: "Semester 7 (4th Year)", value: "Semester 7 (4th Year)", year: "4th Year", num: "7" },
+  { label: "Semester 8 (4th Year)", value: "Semester 8 (4th Year)", year: "4th Year", num: "8" },
+];
+
+const STANDARD_DEPARTMENTS = [
+  "Computer Engineering",
+  "Computer Science & Engineering",
+  "Information Technology",
+  "Artificial Intelligence & Data Science",
+  "Electronics & Telecommunication",
+  "Mechanical Engineering",
+  "Civil Engineering",
+  "Electrical Engineering",
+];
+
+const QUICK_DIVISIONS = ["Div A", "Div B", "Div C", "Div D"];
+
+function normalizeSemesterAndYear(rawSemester?: string, rawYear?: string): { semester: string; year: string } {
+  const semStr = String(rawSemester || "").trim();
+  const numMatch = semStr.match(/\d+/);
+  if (numMatch) {
+    const matched = SEMESTER_OPTIONS.find((s) => s.num === numMatch[0]);
+    if (matched) {
+      return {
+        semester: matched.value,
+        year: rawYear?.trim() || matched.year,
+      };
+    }
+  }
+  const yrStr = String(rawYear || "").trim();
+  if (!semStr && yrStr) {
+    const firstForYear = SEMESTER_OPTIONS.find((s) => s.year === yrStr);
+    if (firstForYear) return { semester: firstForYear.value, year: yrStr };
+  }
+  return { semester: semStr, year: yrStr };
+}
+
 export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditModalProps) {
   const [formData, setFormData] = useState<UserProfile>(user);
   const { signOut, user: authUser, isConfigured } = useAuth();
 
+  const [cohortDirectory, setCohortDirectory] = useState<CohortDirectoryItem[]>([]);
+  const [knownColleges, setKnownColleges] = useState<string[]>([]);
+  const [knownDepartments, setKnownDepartments] = useState<string[]>(STANDARD_DEPARTMENTS);
+  const [useCustomDept, setUseCustomDept] = useState(false);
+
+  const [sameClassPreview, setSameClassPreview] = useState<RegisteredStudentProfile[]>([]);
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const [autoConnectClassmates, setAutoConnectClassmates] = useState(true);
+
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveStatusMsg, setSaveStatusMsg] = useState<string | null>(null);
+
   useEffect(() => {
-    setFormData(user);
+    if (!isOpen) return;
+    const { semester, year } = normalizeSemesterAndYear(user.semester, user.year);
+    const dept = user.branch || user.department || "";
+    setFormData({
+      ...user,
+      branch: dept,
+      department: dept,
+      semester,
+      year,
+    });
+    setSaveError(null);
+    setSaveStatusMsg(null);
+
+    void fetchExistingCohortDirectory().then(({ cohorts, colleges, departments }) => {
+      setCohortDirectory(cohorts);
+      setKnownColleges(colleges);
+      const mergedDepts = Array.from(new Set([...STANDARD_DEPARTMENTS, ...departments]));
+      setKnownDepartments(mergedDepts);
+      if (dept && !mergedDepts.some((d) => d.toLowerCase() === dept.toLowerCase())) {
+        setUseCustomDept(true);
+      } else {
+        setUseCustomDept(false);
+      }
+    });
   }, [user, isOpen]);
+
+  const liveCohortKey = useMemo(
+    () =>
+      buildCohortKey(
+        formData.college,
+        formData.branch || formData.department,
+        formData.division,
+        formData.year
+      ),
+    [formData.college, formData.branch, formData.department, formData.division, formData.year]
+  );
+
+  // Live preview of classmates in the same class
+  useEffect(() => {
+    if (!isOpen || !liveCohortKey) {
+      setSameClassPreview([]);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      setLoadingPreview(true);
+      void fetchClassmatesByCohortKey(liveCohortKey).then((mates) => {
+        setSameClassPreview(mates);
+        setLoadingPreview(false);
+      });
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [isOpen, liveCohortKey]);
 
   if (!isOpen) return null;
 
+  const applyCohortPreset = (item: CohortDirectoryItem) => {
+    const normalized = normalizeSemesterAndYear(item.semester, item.year);
+    setUseCustomDept(
+      !knownDepartments.some((d) => d.toLowerCase() === item.branch.toLowerCase())
+    );
+    setFormData((prev) => ({
+      ...prev,
+      college: item.college,
+      branch: item.branch,
+      department: item.branch,
+      division: item.division,
+      year: normalized.year || item.year,
+      semester: normalized.semester || prev.semester,
+    }));
+  };
+
+  const handleYearChange = (nextYear: string) => {
+    const matchingSem = SEMESTER_OPTIONS.find((s) => s.year === nextYear);
+    const currentSemObj = SEMESTER_OPTIONS.find((s) => s.value === formData.semester);
+    setFormData((prev) => ({
+      ...prev,
+      year: nextYear,
+      semester:
+        currentSemObj && currentSemObj.year === nextYear
+          ? prev.semester
+          : matchingSem?.value || prev.semester,
+    }));
+  };
+
+  const handleSemesterChange = (nextSem: string) => {
+    const matched = SEMESTER_OPTIONS.find((s) => s.value === nextSem);
+    setFormData((prev) => ({
+      ...prev,
+      semester: nextSem,
+      year: matched ? matched.year : prev.year,
+    }));
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    onSave(formData);
-    try {
-      localStorage.setItem("exam_buddy_user_profile", JSON.stringify(formData));
-      localStorage.setItem("exambuddy_cohort_user", JSON.stringify(formData));
-      window.dispatchEvent(new Event("exambuddy-profile-updated"));
-    } catch (e) {
-      console.error(e);
+    setSaveError(null);
+    setSaveStatusMsg(null);
+
+    const trimmedCollege = (formData.college || "").trim();
+    const trimmedBranch = (formData.branch || formData.department || "").trim();
+    const trimmedDiv = (formData.division || "").trim();
+    const trimmedYear = (formData.year || "").trim();
+    const trimmedSem = (formData.semester || "").trim();
+
+    if (!trimmedCollege || !trimmedBranch || !trimmedDiv || !trimmedYear) {
+      setSaveError("Please fill College, Department, Division, and Current Year to match with your class.");
+      return;
     }
 
-    if (isConfigured && authUser) {
+    const cleanProfile: UserProfile = {
+      ...formData,
+      college: trimmedCollege,
+      branch: trimmedBranch,
+      department: trimmedBranch,
+      division: trimmedDiv,
+      year: trimmedYear,
+      semester: trimmedSem,
+      activeCohort: [trimmedCollege.split(" ")[0], trimmedBranch.split(" ")[0]]
+        .filter(Boolean)
+        .join(" • "),
+    };
+
+    setIsSaving(true);
+    onSave(cleanProfile);
+
+    try {
+      localStorage.setItem("exam_buddy_user_profile", JSON.stringify(cleanProfile));
+      localStorage.setItem("exambuddy_cohort_user", JSON.stringify(cleanProfile));
+      window.dispatchEvent(new Event("exambuddy-profile-updated"));
+    } catch (err) {
+      console.error(err);
+    }
+
+    if (isConfigured && authUser && authUser.id !== "demo-user-id") {
       try {
         const supabase = createClient();
         await supabase.auth.updateUser({
           data: {
-            full_name: formData.name,
-            name: formData.name,
-            college: formData.college,
-            department: formData.branch || formData.department,
-            branch: formData.branch || formData.department,
-            division: formData.division,
-            currentYear: formData.year,
-            semester: formData.semester,
-            prnNumber: formData.prnNumber,
+            full_name: cleanProfile.name,
+            name: cleanProfile.name,
+            college: cleanProfile.college,
+            department: cleanProfile.branch,
+            branch: cleanProfile.branch,
+            division: cleanProfile.division,
+            currentYear: cleanProfile.year,
+            semester: cleanProfile.semester,
+            prnNumber: cleanProfile.prnNumber,
           },
         });
-        await upsertProfileToCloud(formData);
+
+        const cloudRes = await upsertProfileToCloudDetailed(cleanProfile);
+        if (!cloudRes.ok) {
+          setIsSaving(false);
+          setSaveError(`Saved locally, but cloud sync failed: ${cloudRes.error || "Check Supabase schema/connection."}`);
+          return;
+        }
+
+        if (autoConnectClassmates && cloudRes.cohortKey) {
+          const connResult = await autoConnectSameClassmates(cloudRes.cohortKey);
+          if (connResult.connectedCount > 0 || connResult.pendingCount > 0) {
+            setSaveStatusMsg(
+              `Profile saved! Connected with ${connResult.connectedCount} classmate(s)` +
+                (connResult.pendingCount > 0 ? ` (${connResult.pendingCount} request(s) sent).` : ".")
+            );
+          } else {
+            setSaveStatusMsg("Profile saved to your class cohort!");
+          }
+        } else {
+          setSaveStatusMsg("Profile saved to cloud!");
+        }
+
         window.dispatchEvent(new Event("exambuddy-profile-updated"));
-      } catch (err) {
+        window.dispatchEvent(new Event("exambuddy-cohort-updated"));
+      } catch (err: any) {
         console.error("[Profile Supabase Sync Error]", err);
+        setIsSaving(false);
+        setSaveError(err?.message || "Failed to sync profile with Supabase.");
+        return;
       }
     }
-    onClose();
+
+    setIsSaving(false);
+    setTimeout(() => {
+      onClose();
+    }, 650);
   };
 
   const handleSignOut = async () => {
@@ -83,7 +295,11 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
     await signOut();
   };
 
-  const avatarSrc = formData.avatarUrl || formData.avatar || authUser?.user_metadata?.avatar_url || authUser?.user_metadata?.picture;
+  const avatarSrc =
+    formData.avatarUrl ||
+    formData.avatar ||
+    (authUser?.user_metadata?.avatar_url as string | undefined) ||
+    (authUser?.user_metadata?.picture as string | undefined);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-in fade-in duration-200">
@@ -93,7 +309,7 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-600 flex items-center justify-center text-white font-extrabold text-lg shadow-lg shadow-violet-500/25 ring-2 ring-violet-500/40 overflow-hidden">
               {avatarSrc ? (
-                <img src={avatarSrc} alt={formData.name || 'Student'} className="w-full h-full object-cover" />
+                <img src={avatarSrc} alt={formData.name || "Student"} className="w-full h-full object-cover" />
               ) : (
                 <span>{formData.name?.charAt(0).toUpperCase() || "S"}</span>
               )}
@@ -151,6 +367,20 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
           </div>
         </div>
 
+        {saveError && (
+          <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-xs text-rose-300 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{saveError}</span>
+          </div>
+        )}
+
+        {saveStatusMsg && (
+          <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-xs text-emerald-300 flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{saveStatusMsg}</span>
+          </div>
+        )}
+
         {/* Editable Form */}
         <form onSubmit={handleSubmit} className="space-y-4 text-xs">
           {/* Identity Section */}
@@ -187,12 +417,52 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
 
           {/* Academic Specifications */}
           <div className="p-4 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-card)] space-y-3">
-            <div className="text-[11px] font-bold text-cyan-400 uppercase tracking-wider flex items-center gap-1.5">
-              <GraduationCap className="w-3.5 h-3.5" />
-              Academic Specification
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11px] font-bold text-cyan-400 uppercase tracking-wider flex items-center gap-1.5">
+                <GraduationCap className="w-3.5 h-3.5" />
+                Academic Specification
+              </div>
+              {liveCohortKey && (
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-400 font-semibold border border-cyan-500/25">
+                  Cohort Ready
+                </span>
+              )}
             </div>
 
-            <div className="space-y-1">
+            {/* 1-Click Join Existing Class Cohort Presets */}
+            {cohortDirectory.length > 0 && (
+              <div className="p-2.5 rounded-xl bg-cyan-500/5 border border-cyan-500/25 space-y-2">
+                <div className="text-[11px] font-bold text-cyan-400 flex items-center gap-1.5">
+                  <Wand2 className="w-3.5 h-3.5" />
+                  <span>1-Click Join Existing Class (Auto-fills exact College, Dept &amp; Div)</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                  {cohortDirectory.slice(0, 6).map((c) => {
+                    const isSelected = c.cohortKey === liveCohortKey;
+                    return (
+                      <button
+                        key={c.cohortKey}
+                        type="button"
+                        onClick={() => applyCohortPreset(c)}
+                        className={`px-2.5 py-1.5 rounded-lg border text-left text-[11px] transition-all flex items-center gap-1.5 ${
+                          isSelected
+                            ? "bg-cyan-500/20 border-cyan-400 text-cyan-200 font-bold"
+                            : "bg-[var(--input-bg)] border-[var(--border-card)] hover:border-cyan-400/60 text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        <Users className="w-3 h-3 text-cyan-400 shrink-0" />
+                        <span className="truncate max-w-[230px]">
+                          {c.college} • {c.branch} • {c.division} • {c.year} ({c.studentCount})
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* College / Institute with Autocomplete & Quick Chips */}
+            <div className="space-y-1.5">
               <label className="font-semibold text-[var(--text-secondary)] flex items-center gap-1.5">
                 <Building2 className="w-3.5 h-3.5 text-cyan-400" />
                 College / Institute Name *
@@ -200,32 +470,90 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
               <input
                 type="text"
                 required
-                placeholder="Enter your college or institute name"
+                list="exambuddy-college-suggestions"
+                placeholder="Start typing or pick your registered college..."
                 value={formData.college || ""}
                 onChange={(e) => setFormData({ ...formData, college: e.target.value })}
                 className="w-full h-9 px-3 rounded-xl bg-[var(--input-bg)] border border-[var(--input-border)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-violet-500"
               />
+              <datalist id="exambuddy-college-suggestions">
+                {knownColleges.map((col) => (
+                  <option key={col} value={col} />
+                ))}
+              </datalist>
+              {knownColleges.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {knownColleges.slice(0, 4).map((col) => (
+                    <button
+                      key={col}
+                      type="button"
+                      onClick={() => setFormData({ ...formData, college: col })}
+                      className="px-2 py-0.5 rounded-md bg-[var(--input-bg)] hover:bg-cyan-500/15 border border-[var(--border-card)] text-[10px] text-[var(--text-muted)] hover:text-cyan-300 transition-colors"
+                    >
+                      {col}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Smart Department Picker */}
               <div className="space-y-1">
-                <label className="font-semibold text-[var(--text-secondary)]">Department / Major *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Computer Engineering"
-                  value={formData.branch || formData.department || ""}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      branch: e.target.value,
-                      department: e.target.value,
-                    })
-                  }
-                  className="w-full h-9 px-3 rounded-xl bg-[var(--input-bg)] border border-[var(--input-border)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-violet-500"
-                />
+                <div className="flex items-center justify-between">
+                  <label className="font-semibold text-[var(--text-secondary)]">Department / Major *</label>
+                  <button
+                    type="button"
+                    onClick={() => setUseCustomDept((v) => !v)}
+                    className="text-[10px] text-cyan-400 hover:underline font-semibold"
+                  >
+                    {useCustomDept ? "Pick from list" : "Custom"}
+                  </button>
+                </div>
+
+                {useCustomDept ? (
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Computer Engineering"
+                    value={formData.branch || formData.department || ""}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        branch: e.target.value,
+                        department: e.target.value,
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-xl bg-[var(--input-bg)] border border-[var(--input-border)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-violet-500"
+                  />
+                ) : (
+                  <select
+                    required
+                    value={
+                      knownDepartments.find(
+                        (d) => d.toLowerCase() === (formData.branch || formData.department || "").toLowerCase()
+                      ) || ""
+                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === "__custom__") {
+                        setUseCustomDept(true);
+                        return;
+                      }
+                      setFormData({ ...formData, branch: val, department: val });
+                    }}
+                    className="w-full h-9 px-3 rounded-xl bg-[var(--input-bg)] border border-[var(--input-border)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-violet-500"
+                  >
+                    <option value="" disabled>Select Department</option>
+                    {knownDepartments.map((d) => (
+                      <option key={d} value={d}>{d}</option>
+                    ))}
+                    <option value="__custom__">+ Type custom department...</option>
+                  </select>
+                )}
               </div>
 
+              {/* Smart Division Picker + Quick Pills */}
               <div className="space-y-1">
                 <label className="font-semibold text-[var(--text-secondary)]">Division (Div) *</label>
                 <input
@@ -236,16 +564,36 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
                   onChange={(e) => setFormData({ ...formData, division: e.target.value })}
                   className="w-full h-9 px-3 rounded-xl bg-[var(--input-bg)] border border-[var(--input-border)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-violet-500"
                 />
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {QUICK_DIVISIONS.map((divLabel) => {
+                    const active = (formData.division || "").trim().toLowerCase() === divLabel.toLowerCase();
+                    return (
+                      <button
+                        key={divLabel}
+                        type="button"
+                        onClick={() => setFormData({ ...formData, division: divLabel })}
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-colors ${
+                          active
+                            ? "bg-violet-600 text-white border-violet-500"
+                            : "bg-[var(--input-bg)] text-[var(--text-muted)] border-[var(--border-card)] hover:border-violet-400"
+                        }`}
+                      >
+                        {divLabel}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
+            {/* Linked Current Year <-> Semester */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="space-y-1">
                 <label className="font-semibold text-[var(--text-secondary)]">Current Year *</label>
                 <select
                   required
                   value={formData.year || ""}
-                  onChange={(e) => setFormData({ ...formData, year: e.target.value })}
+                  onChange={(e) => handleYearChange(e.target.value)}
                   className="w-full h-9 px-3 rounded-xl bg-[var(--input-bg)] border border-[var(--input-border)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-violet-500"
                 >
                   <option value="" disabled>Select Year</option>
@@ -261,18 +609,15 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
                 <select
                   required
                   value={formData.semester || ""}
-                  onChange={(e) => setFormData({ ...formData, semester: e.target.value })}
+                  onChange={(e) => handleSemesterChange(e.target.value)}
                   className="w-full h-9 px-3 rounded-xl bg-[var(--input-bg)] border border-[var(--input-border)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-violet-500"
                 >
                   <option value="" disabled>Select Semester</option>
-                  <option value="Semester 1 (1st Year)">Semester 1</option>
-                  <option value="Semester 2 (1st Year)">Semester 2</option>
-                  <option value="Semester 3 (2nd Year)">Semester 3</option>
-                  <option value="Semester 4 (2nd Year)">Semester 4</option>
-                  <option value="Semester 5 (3rd Year)">Semester 5</option>
-                  <option value="Semester 6 (3rd Year)">Semester 6</option>
-                  <option value="Semester 7 (4th Year)">Semester 7</option>
-                  <option value="Semester 8 (4th Year)">Semester 8</option>
+                  {SEMESTER_OPTIONS.map((sem) => (
+                    <option key={sem.value} value={sem.value}>
+                      {sem.label}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -280,13 +625,59 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
                 <label className="font-semibold text-[var(--text-secondary)]">College PRN / Roll No</label>
                 <input
                   type="text"
-                  placeholder="Optional PRN or roll number"
+                  placeholder="Optional PRN or roll no"
                   value={formData.prnNumber || ""}
                   onChange={(e) => setFormData({ ...formData, prnNumber: e.target.value })}
                   className="w-full h-9 px-3 rounded-xl bg-[var(--input-bg)] border border-[var(--input-border)] text-xs text-[var(--text-primary)] font-mono focus:outline-none focus:border-violet-500"
                 />
               </div>
             </div>
+
+            {/* Live Same-Class Classmates Preview & Auto-Connect */}
+            {liveCohortKey && (
+              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-400">
+                    <UserPlus className="w-3.5 h-3.5" />
+                    {loadingPreview ? (
+                      <span>Checking classmates in your class...</span>
+                    ) : sameClassPreview.length > 0 ? (
+                      <span>
+                        {sameClassPreview.length} classmate{sameClassPreview.length > 1 ? "s" : ""} found in{" "}
+                        {formData.division} • {formData.year}
+                      </span>
+                    ) : (
+                      <span>No classmates registered in this exact class yet (you&apos;ll be #1!)</span>
+                    )}
+                  </div>
+                </div>
+
+                {sameClassPreview.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {sameClassPreview.slice(0, 6).map((mate) => (
+                      <span
+                        key={mate.id}
+                        className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-semibold text-emerald-300"
+                      >
+                        {mate.name} ({mate.handle})
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <label className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)] cursor-pointer pt-0.5">
+                  <input
+                    type="checkbox"
+                    checked={autoConnectClassmates}
+                    onChange={(e) => setAutoConnectClassmates(e.target.checked)}
+                    className="w-3.5 h-3.5 accent-emerald-500"
+                  />
+                  <span>
+                    Auto-connect as friends with classmates in the same class on save
+                  </span>
+                </label>
+              </div>
+            )}
           </div>
 
           {/* Daily Goal & Preferences */}
@@ -320,7 +711,6 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
             </div>
 
             <div className="space-y-2 text-xs">
-              {/* Google Account Identity */}
               <div className="flex items-center justify-between p-2.5 rounded-xl bg-[var(--input-bg)] border border-[var(--border-card)]">
                 <div className="flex items-center gap-2">
                   <div className="w-5 h-5 rounded-full bg-white flex items-center justify-center font-bold text-blue-600 text-[10px] shrink-0 border border-slate-300">
@@ -338,7 +728,6 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
                 </span>
               </div>
 
-              {/* Google Drive BYOS */}
               <div className="flex items-center justify-between p-2.5 rounded-xl bg-[var(--input-bg)] border border-[var(--border-card)]">
                 <div className="flex items-center gap-2">
                   <div className="w-5 h-5 rounded-full bg-blue-500/15 flex items-center justify-center text-blue-500 text-[10px] shrink-0">
@@ -378,16 +767,18 @@ export function ProfileEditModal({ isOpen, onClose, user, onSave }: ProfileEditM
               <button
                 type="button"
                 onClick={onClose}
+                disabled={isSaving}
                 className="px-4 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] text-xs font-semibold text-slate-300 transition-colors"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-xs font-bold text-white flex items-center gap-1.5 shadow-lg shadow-violet-500/25 transition-all"
+                disabled={isSaving}
+                className="px-5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-60 text-xs font-bold text-white flex items-center gap-1.5 shadow-lg shadow-violet-500/25 transition-all"
               >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Save Student Specs</span>
+                {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                <span>{isSaving ? "Saving & Connecting..." : "Save Student Specs"}</span>
               </button>
             </div>
           </div>
