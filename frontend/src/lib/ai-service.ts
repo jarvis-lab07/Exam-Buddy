@@ -6,6 +6,7 @@ import {
   OLLAMA_FALLBACK_MODELS,
   OPENAI_FALLBACK_MODELS,
   buildModelsToTry,
+  filterValidGeminiModels,
   isModelUnavailableStatus,
 } from "@/lib/ai-model-fallbacks";
 import { encryptApiKeysAes256, decryptApiKeysAes256 } from "@/lib/crypto-keys";
@@ -28,11 +29,12 @@ export const AI_PROVIDERS: Record<AIProvider, ProviderMeta> = {
   gemini: {
     id: "gemini",
     name: "Google Gemini",
-    defaultModel: "gemini-1.5-flash",
+    defaultModel: "gemini-2.5-flash",
     popularModels: [
+      "gemini-2.5-flash",
+      "gemini-2.5-pro",
+      "gemini-2.0-flash",
       "gemini-1.5-flash",
-      "gemini-1.5-pro",
-      "gemini-2.0-flash-exp",
     ],
     tagline: "Free tier with 15 RPM • Fast & accurate",
     isFreeTier: true,
@@ -232,7 +234,7 @@ export function getSelectedModel(provider: AIProvider): string {
   if (typeof window === "undefined") return AI_PROVIDERS[provider].defaultModel;
   if (provider === "ollama") return getOllamaModel();
   const stored = localStorage.getItem(`${MODEL_SELECTION_KEY_PREFIX}${provider}`);
-  if (stored && provider === "gemini" && (stored.includes("3.6") || stored.includes("2.5") || stored === "gemini-1.5-flash")) {
+  if (stored && provider === "gemini" && (stored.includes("3.6") || stored === "gemini-1.5-flash")) {
     const updated = AI_PROVIDERS.gemini.defaultModel;
     saveSelectedModel("gemini", updated);
     return updated;
@@ -625,9 +627,9 @@ FORMAT IN 4 CONCISE SECTIONS:
     } else if (provider === "gemini") {
       const apiKeys = getStoredApiKeys("gemini");
       const keysToUse = apiKeys.length > 0 ? apiKeys : [apiKey];
-      let cleanModel = (modelName || "gemini-1.5-flash").replace(/^models\//, "").trim();
-      if (cleanModel.includes("3.6") || cleanModel.includes("2.5") || !cleanModel) {
-        cleanModel = "gemini-1.5-flash";
+      let cleanModel = (modelName || "gemini-2.5-flash").replace(/^models\//, "").trim();
+      if (cleanModel.includes("3.6") || !cleanModel) {
+        cleanModel = "gemini-2.5-flash";
       }
 
       // Dynamic model discovery for Gemini API keys
@@ -638,13 +640,15 @@ FORMAT IN 4 CONCISE SECTIONS:
             const listRes = await fetch(`https://generativelanguage.googleapis.com/${apiVer}/models?key=${k.trim()}`);
             if (listRes.ok) {
               const listData = await listRes.json();
-              const valid = (listData.models || [])
-                .filter((m: any) =>
-                  (m.supportedGenerationMethods || []).some((method: string) =>
-                    method.includes("generateContent")
+              const valid = filterValidGeminiModels(
+                (listData.models || [])
+                  .filter((m: any) =>
+                    (m.supportedGenerationMethods || []).some((method: string) =>
+                      method.includes("generateContent")
+                    )
                   )
-                )
-                .map((m: any) => m.name.replace(/^models\//, ""));
+                  .map((m: any) => m.name.replace(/^models\//, ""))
+              );
               if (valid.length > 0) {
                 discoveredModels.push(...valid);
                 break;
@@ -655,7 +659,7 @@ FORMAT IN 4 CONCISE SECTIONS:
       }
 
       const baseModelsToTry = buildModelsToTry(cleanModel, GEMINI_FALLBACK_MODELS);
-      const modelsToTry = Array.from(new Set([...discoveredModels, ...baseModelsToTry]));
+      const modelsToTry = Array.from(new Set([cleanModel, ...baseModelsToTry, ...discoveredModels])).slice(0, 8);
       let lastErrorMsg = "";
 
       geminiLoop: for (const targetModel of modelsToTry) {

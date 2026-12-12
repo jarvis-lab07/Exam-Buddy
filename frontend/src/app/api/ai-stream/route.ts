@@ -5,9 +5,11 @@ import {
   OLLAMA_FALLBACK_MODELS,
   OPENAI_FALLBACK_MODELS,
   buildModelsToTry,
+  filterValidGeminiModels,
   isModelUnavailableStatus,
 } from "@/lib/ai-model-fallbacks";
 import { generateUniversalAcademicResponse } from "@/lib/universal-academic-engine";
+import { isUsableApiKey } from "@/lib/rag-embeddings";
 
 export const runtime = "edge";
 
@@ -55,7 +57,7 @@ async function streamGroq(
   model: string,
   messages: ChatMessage[],
   controller: ReadableStreamDefaultController<Uint8Array>
-) {
+): Promise<boolean> {
   const errors: string[] = [];
   const modelsToTry = buildModelsToTry(model, GROQ_FALLBACK_MODELS);
 
@@ -69,7 +71,7 @@ async function streamGroq(
             Authorization: `Bearer ${key.trim()}`,
           },
           signal: AbortSignal.timeout(12000),
-          body: JSON.stringify({ model: targetModel, messages, temperature: 0.3, max_tokens: 2048, stream: true }),
+          body: JSON.stringify({ model: targetModel, messages, temperature: 0.6, max_tokens: 2048, stream: true }),
         });
 
         if (!res.ok) {
@@ -113,17 +115,14 @@ async function streamGroq(
           }
         }
 
-        if (deltasEnqueued > 0) return;
+        if (deltasEnqueued > 0) return true;
       } catch (err: unknown) {
         errors.push(err instanceof Error ? err.message : "Unknown error");
       }
     }
   }
 
-  // Graceful fallback response if all Groq attempts fail
-  const userMsg = getLatestUserMessage(messages);
-  const fallbackAnswer = generateUniversalAcademicResponse(userMsg);
-  controller.enqueue(sseChunk(fallbackAnswer));
+  return false;
 }
 
 async function streamGemini(
@@ -131,7 +130,9 @@ async function streamGemini(
   model: string,
   messages: ChatMessage[],
   controller: ReadableStreamDefaultController<Uint8Array>
-) {
+): Promise<boolean> {
+  if (apiKeys.length === 0) return false;
+
   const errors: string[] = [];
   const systemMsg = messages.find((m) => m.role === "system");
   const chatMsgs = messages.filter((m) => m.role !== "system");
@@ -140,13 +141,13 @@ async function streamGemini(
     parts: [{ text: m.content }],
   }));
 
-  // Clean model name - support gemini-1.5-flash, gemini-2.0-flash, gemini-2.5-flash, etc.
-  let cleanModel = (model || "gemini-1.5-flash").replace(/^models\//, "").trim();
+  // Clean model name - support gemini-2.5-flash, gemini-2.0-flash, gemini-1.5-flash, etc.
+  let cleanModel = (model || "gemini-2.5-flash").replace(/^models\//, "").trim();
   if (!cleanModel || cleanModel.includes("3.6")) {
-    cleanModel = "gemini-1.5-flash";
+    cleanModel = "gemini-2.5-flash";
   }
 
-  // Dynamic model discovery for keys (optional fast probe)
+  // Dynamic model discovery for keys (filtered to valid Gemini chat models)
   const discoveredModels: string[] = [];
   for (const key of apiKeys) {
     try {
@@ -156,13 +157,15 @@ async function streamGemini(
       );
       if (listRes.ok) {
         const listData = await listRes.json();
-        const valid = (listData.models || [])
-          .filter((m: any) =>
-            (m.supportedGenerationMethods || []).some((method: string) =>
-              method.includes("generateContent") || method.includes("streamGenerateContent")
+        const valid = filterValidGeminiModels(
+          (listData.models || [])
+            .filter((m: any) =>
+              (m.supportedGenerationMethods || []).some((method: string) =>
+                method.includes("generateContent") || method.includes("streamGenerateContent")
+              )
             )
-          )
-          .map((m: any) => m.name.replace(/^models\//, ""));
+            .map((m: any) => m.name.replace(/^models\//, ""))
+        );
         if (valid.length > 0) {
           discoveredModels.push(...valid);
           break;
@@ -171,12 +174,14 @@ async function streamGemini(
     } catch {}
   }
 
-  // Crucial: Put cleanModel first so user's selected model takes priority!
+  // Put cleanModel & active flash fallbacks first, then discovered models, capped to prevent Edge timeout
   const baseModelsToTry = buildModelsToTry(cleanModel, GEMINI_FALLBACK_MODELS);
-  const modelsToTry = Array.from(new Set([cleanModel, ...discoveredModels, ...baseModelsToTry]));
+  const modelsToTry = Array.from(new Set([cleanModel, ...baseModelsToTry, ...discoveredModels])).slice(0, 6);
+  const invalidKeys = new Set<string>();
 
   for (const targetModel of modelsToTry) {
     for (const key of apiKeys) {
+      if (invalidKeys.has(key)) continue;
       for (const apiVer of ["v1beta", "v1"]) {
         try {
           const url = `https://generativelanguage.googleapis.com/${apiVer}/models/${targetModel}:streamGenerateContent?alt=sse&key=${key.trim()}`;
@@ -195,7 +200,7 @@ async function streamGemini(
           const requestBody: any = {
             contents: requestContents,
             safetySettings: GEMINI_SAFETY_SETTINGS,
-            generationConfig: { temperature: 0.3, maxOutputTokens: 2048 },
+            generationConfig: { temperature: 0.6, maxOutputTokens: 2048 },
           };
 
           if (!isV1 && systemMsg) {
@@ -217,7 +222,12 @@ async function streamGemini(
               errors.push(`Model ${targetModel} (${apiVer}): ${msg}`);
               continue;
             }
-            if (res.status === 429 || res.status === 401 || res.status === 403 || msg.includes("API key")) {
+            if (res.status === 401 || res.status === 403 || msg.toLowerCase().includes("api key")) {
+              invalidKeys.add(key);
+              errors.push(`Key ...${key.slice(-4)}: ${msg}`);
+              break;
+            }
+            if (res.status === 429) {
               errors.push(`Key ...${key.slice(-4)}: ${msg}`);
               break;
             }
@@ -275,7 +285,7 @@ async function streamGemini(
 
           // If stream yielded output, success!
           if (deltasEnqueued > 0) {
-            return;
+            return true;
           }
 
           // Defensive fallback: If stream returned 200 OK but produced 0 text tokens
@@ -297,7 +307,7 @@ async function streamGemini(
               : "";
             if (fullText) {
               controller.enqueue(sseChunk(fullText));
-              return;
+              return true;
             }
           }
         } catch (err: unknown) {
@@ -307,10 +317,7 @@ async function streamGemini(
     }
   }
 
-  // Graceful fallback response so the student is never blocked with an empty response
-  const userMsg = getLatestUserMessage(messages);
-  const fallbackAnswer = generateUniversalAcademicResponse(userMsg);
-  controller.enqueue(sseChunk(fallbackAnswer));
+  return false;
 }
 
 async function streamOpenAI(
@@ -318,7 +325,7 @@ async function streamOpenAI(
   model: string,
   messages: ChatMessage[],
   controller: ReadableStreamDefaultController<Uint8Array>
-) {
+): Promise<boolean> {
   const errors: string[] = [];
   const modelsToTry = buildModelsToTry(model || "gpt-4o-mini", OPENAI_FALLBACK_MODELS);
 
@@ -335,7 +342,7 @@ async function streamOpenAI(
           body: JSON.stringify({
             model: targetModel,
             messages,
-            temperature: 0.3,
+            temperature: 0.6,
             max_tokens: 2048,
             stream: true,
           }),
@@ -382,16 +389,14 @@ async function streamOpenAI(
           }
         }
 
-        if (deltasEnqueued > 0) return;
+        if (deltasEnqueued > 0) return true;
       } catch (err: unknown) {
         errors.push(err instanceof Error ? err.message : "Unknown error");
       }
     }
   }
 
-  const userMsg = getLatestUserMessage(messages);
-  const fallbackAnswer = generateUniversalAcademicResponse(userMsg);
-  controller.enqueue(sseChunk(fallbackAnswer));
+  return false;
 }
 
 async function streamAnthropic(
@@ -399,7 +404,7 @@ async function streamAnthropic(
   model: string,
   messages: ChatMessage[],
   controller: ReadableStreamDefaultController<Uint8Array>
-) {
+): Promise<boolean> {
   const errors: string[] = [];
   const systemMsg = messages.find((m) => m.role === "system");
   const chatMsgs = messages.filter((m) => m.role !== "system");
@@ -455,19 +460,13 @@ async function streamAnthropic(
         }
       }
 
-      if (deltasEnqueued > 0) return;
+      if (deltasEnqueued > 0) return true;
     } catch (err: unknown) {
       errors.push(err instanceof Error ? err.message : "Unknown error");
     }
   }
 
-  const userMsg = getLatestUserMessage(messages);
-  const fallbackAnswer = generateUniversalAcademicResponse(userMsg);
-  controller.enqueue(sseChunk(fallbackAnswer));
-}
-
-function generateIntelligentAcademicResponse(query: string): string {
-  return generateUniversalAcademicResponse(query);
+  return false;
 }
 
 async function streamOllama(
@@ -475,8 +474,15 @@ async function streamOllama(
   model: string,
   messages: ChatMessage[],
   controller: ReadableStreamDefaultController<Uint8Array>
-) {
+): Promise<boolean> {
   const cleanEndpoint = (endpoint || "http://localhost:11434").replace(/\/+$/, "");
+  const isLocalhost =
+    cleanEndpoint.toLowerCase().includes("localhost") ||
+    cleanEndpoint.toLowerCase().includes("127.0.0.1") ||
+    cleanEndpoint.toLowerCase().includes("0.0.0.0");
+  if (process.env.VERCEL === "1" && isLocalhost) {
+    return false;
+  }
   let installed: string[] = [];
   try {
     const tagsRes = await fetch(`${cleanEndpoint}/api/tags`, {
@@ -493,7 +499,7 @@ async function streamOllama(
     const requestedMatch = installed.find((m) => m === model || m.startsWith(model));
     modelsToTry = requestedMatch ? [requestedMatch, ...installed] : installed;
   } else {
-    modelsToTry = Array.from(new Set([model, "llama3.2", "llama3:latest", "gemma:2b"])).filter(Boolean);
+    modelsToTry = Array.from(new Set([model, ...OLLAMA_FALLBACK_MODELS])).filter(Boolean);
   }
 
   for (const targetModel of modelsToTry) {
@@ -507,7 +513,7 @@ async function streamOllama(
           messages,
           stream: true,
           options: {
-            temperature: 0.3,
+            temperature: 0.6,
             num_predict: 1024,
           },
         }),
@@ -539,50 +545,72 @@ async function streamOllama(
         }
       }
 
-      if (deltasEnqueued > 0) return;
+      if (deltasEnqueued > 0) return true;
     } catch {}
   }
 
-  // Graceful fallback response so the user is never blocked by un-pulled Ollama models
-  const userMsg = getLatestUserMessage(messages);
-  const fallbackAnswer = generateUniversalAcademicResponse(userMsg);
-  controller.enqueue(sseChunk(fallbackAnswer));
+  return false;
 }
 
 export async function POST(req: NextRequest) {
   const body: any = await req.json();
-  const { provider, apiKeys = [], apiKey, model, messages, ollamaEndpoint, ollamaModel } = body;
-  const keysToUse: string[] = Array.isArray(apiKeys) && apiKeys.length > 0 ? [...apiKeys] : apiKey ? [apiKey] : [];
+  const {
+    provider,
+    apiKeys = [],
+    apiKey,
+    model,
+    messages,
+    ollamaEndpoint,
+    ollamaModel,
+    strictProvider = false,
+  } = body;
+  const keysToUse: string[] = (
+    Array.isArray(apiKeys) && apiKeys.length > 0 ? [...apiKeys] : apiKey ? [apiKey] : []
+  ).filter((k): k is string => isUsableApiKey(k));
 
-  // Auto-inject server environment keys if client has not configured any keys
+  // Auto-inject server environment keys if client has not configured any valid keys
   if (keysToUse.length === 0) {
     if (provider === "gemini") {
       const serverKey = process.env.GEMINI_API_KEY || process.env.NEXT_PUBLIC_GEMINI_API_KEY;
-      if (serverKey) keysToUse.push(serverKey.trim());
+      if (isUsableApiKey(serverKey)) keysToUse.push(serverKey!.trim());
     } else if (provider === "groq") {
       const serverKey = process.env.GROQ_API_KEY || process.env.NEXT_PUBLIC_GROQ_API_KEY;
-      if (serverKey) keysToUse.push(serverKey.trim());
+      if (isUsableApiKey(serverKey)) keysToUse.push(serverKey!.trim());
     } else if (provider === "openai") {
       const serverKey = process.env.OPENAI_API_KEY || process.env.NEXT_PUBLIC_OPENAI_API_KEY;
-      if (serverKey) keysToUse.push(serverKey.trim());
+      if (isUsableApiKey(serverKey)) keysToUse.push(serverKey!.trim());
+    } else if (provider === "anthropic") {
+      const serverKey = process.env.ANTHROPIC_API_KEY;
+      if (isUsableApiKey(serverKey)) keysToUse.push(serverKey!.trim());
     }
   }
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       try {
+        let streamed = false;
         if (provider === "groq") {
-          await streamGroq(keysToUse, model, messages, controller);
+          streamed = await streamGroq(keysToUse, model, messages, controller);
         } else if (provider === "gemini") {
-          await streamGemini(keysToUse, model, messages, controller);
+          streamed = await streamGemini(keysToUse, model, messages, controller);
         } else if (provider === "openai") {
-          await streamOpenAI(keysToUse, model, messages, controller);
+          streamed = await streamOpenAI(keysToUse, model, messages, controller);
         } else if (provider === "anthropic") {
-          await streamAnthropic(keysToUse, model, messages, controller);
+          streamed = await streamAnthropic(keysToUse, model, messages, controller);
         } else if (provider === "ollama") {
-          await streamOllama(ollamaEndpoint || "http://localhost:11434", ollamaModel || model, messages, controller);
+          streamed = await streamOllama(ollamaEndpoint || "http://localhost:11434", ollamaModel || model, messages, controller);
         } else {
           controller.enqueue(sseError("Unknown provider"));
+          return;
+        }
+
+        if (!streamed) {
+          if (strictProvider) {
+            controller.enqueue(sseError(`Live provider "${provider}" unavailable or missing valid API key.`));
+          } else {
+            const userMsg = getLatestUserMessage(messages);
+            controller.enqueue(sseChunk(generateUniversalAcademicResponse(userMsg)));
+          }
         }
       } catch (err: unknown) {
         controller.enqueue(sseError(err instanceof Error ? err.message : "Stream error"));

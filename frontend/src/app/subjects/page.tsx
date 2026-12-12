@@ -1,15 +1,31 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
-import { DegreeType, Subject } from "@/types";
+import React, { useState, useMemo, useEffect, useCallback, useRef } from "react";
+import { DegreeType, DocumentUploadItem, Flashcard, Subject } from "@/types";
 import {
   getUserSubjects,
-  saveUserSubjects,
   syncSubjectsWithCloud,
   createUserSubjectWithSync,
   updateUserSubjectWithSync,
   deleteUserSubjectWithSync,
 } from "@/lib/subject-service";
+import { readScopedJson, writeScopedJson } from "@/lib/user-storage";
+import { fetchDocumentsFromCloud } from "@/lib/db-service";
+import {
+  doesDocumentMatchSubject,
+  fetchSubjectChunksFromCloud,
+  isPlaceholderUnitTitle,
+  syncSubjectWithDocuments,
+  type ParsedSyllabusUnit,
+} from "@/lib/subject-unit-sync";
+import {
+  getActiveProvider,
+  getStoredApiKeys,
+  getSelectedModel,
+  getOllamaEndpoint,
+  getOllamaModel,
+  hydrateEncryptedApiKeys,
+} from "@/lib/ai-service";
 import { useAuth } from "@/contexts/AuthContext";
 import { DegreeFilter } from "@/components/subjects/DegreeFilter";
 import { SubjectCard } from "@/components/subjects/SubjectCard";
@@ -35,18 +51,163 @@ export default function SubjectsPage() {
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isSetupModalOpen, setIsSetupModalOpen] = useState(false);
+  const aiExtractedSubjectIdsRef = useRef<Set<string>>(new Set());
+
+  const reconcileSubjectsWithDocs = useCallback(async (sourceSubjects: Subject[]) => {
+    if (sourceSubjects.length === 0) return;
+    let docs = readScopedJson<DocumentUploadItem[]>("exam_buddy_documents", []);
+    const cloudDocs = await fetchDocumentsFromCloud();
+    if (cloudDocs !== null) {
+      // Preserve any richer local rawText/keyTopics/pages while syncing cloud list
+      const localMap = new Map((Array.isArray(docs) ? docs : []).map((d) => [d.id, d]));
+      docs = cloudDocs.map((cd) => {
+        const ld = localMap.get(cd.id);
+        return ld
+          ? {
+              ...cd,
+              rawText: cd.rawText || ld.rawText,
+              keyTopics: cd.keyTopics?.length ? cd.keyTopics : ld.keyTopics,
+              unitTitle: cd.unitTitle || ld.unitTitle,
+              pages: ld.pages || cd.pages,
+            }
+          : cd;
+      });
+      writeScopedJson("exam_buddy_documents", docs);
+    } else if (!Array.isArray(docs)) {
+      docs = [];
+    }
+
+    const cards = readScopedJson<Flashcard[]>("exam_buddy_flashcards", []);
+    let anyUpdated = false;
+
+    const nextSubjects = await Promise.all(
+      sourceSubjects.map(async (sub) => {
+        const matchingDocs = docs.filter((d) => doesDocumentMatchSubject(d, sub));
+        let enrichedDocs = docs;
+
+        if (
+          matchingDocs.length > 0 &&
+          matchingDocs.every((d) => !d.rawText || d.rawText.trim().length < 20)
+        ) {
+          const chunkText = await fetchSubjectChunksFromCloud(
+            sub.id,
+            matchingDocs.map((d) => d.id)
+          );
+          if (chunkText) {
+            enrichedDocs = docs.map((d) =>
+              doesDocumentMatchSubject(d, sub) && !d.rawText
+                ? { ...d, rawText: chunkText }
+                : d
+            );
+          }
+        }
+
+        let { updatedSubject, changed } = syncSubjectWithDocuments(
+          sub,
+          enrichedDocs,
+          cards
+        );
+
+        const stillHasPlaceholders = updatedSubject.units.some(
+          (u) => isPlaceholderUnitTitle(u.title) || u.topics.length === 0
+        );
+
+        if (
+          matchingDocs.length > 0 &&
+          stillHasPlaceholders &&
+          !aiExtractedSubjectIdsRef.current.has(sub.id)
+        ) {
+          aiExtractedSubjectIdsRef.current.add(sub.id);
+          try {
+            await hydrateEncryptedApiKeys();
+            const provider = getActiveProvider();
+            const providerKeys = {
+              gemini: getStoredApiKeys("gemini"),
+              groq: getStoredApiKeys("groq"),
+              openai: getStoredApiKeys("openai"),
+              anthropic: getStoredApiKeys("anthropic"),
+            };
+            const context = matchingDocs
+              .map((d) => {
+                const enriched = enrichedDocs.find((ed) => ed.id === d.id) || d;
+                return `[File: ${enriched.title} | Unit Hint: ${enriched.unitTitle || "Auto"}]\n${(
+                  enriched.rawText ||
+                  enriched.summary ||
+                  ""
+                ).slice(0, 2500)}`;
+              })
+              .join("\n\n")
+              .slice(0, 12000);
+
+            if (context.trim().length > 20) {
+              const res = await fetch("/api/exam-tools", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  mode: "extract_units",
+                  subjectCode: sub.code,
+                  subjectTitle: sub.title || sub.name,
+                  units: updatedSubject.units,
+                  ragContext: context,
+                  provider,
+                  apiKeys: getStoredApiKeys(provider),
+                  providerKeys,
+                  model: getSelectedModel(provider),
+                  ollamaEndpoint: getOllamaEndpoint(),
+                  ollamaModel: getOllamaModel(),
+                }),
+              });
+              const data = await res.json();
+              if (Array.isArray(data?.units) && data.units.length > 0) {
+                const aiSync = syncSubjectWithDocuments(
+                  updatedSubject,
+                  enrichedDocs,
+                  cards,
+                  { aiExtractedUnits: data.units as ParsedSyllabusUnit[] }
+                );
+                updatedSubject = aiSync.updatedSubject;
+                changed = changed || aiSync.changed;
+              }
+            }
+          } catch {
+            // Deterministic sync already applied
+          }
+        }
+
+        if (changed) {
+          anyUpdated = true;
+          void updateUserSubjectWithSync(updatedSubject);
+        }
+        return updatedSubject;
+      })
+    );
+
+    if (anyUpdated) {
+      setSubjects(nextSubjects);
+    }
+  }, []);
 
   useEffect(() => {
-    const load = () => {
+    const loadOnly = () => {
       setSubjects(getUserSubjects());
     };
-    load();
+    const loadAndReconcile = () => {
+      const local = getUserSubjects();
+      setSubjects(local);
+      void reconcileSubjectsWithDocs(local);
+    };
+    loadAndReconcile();
     void syncSubjectsWithCloud().then((synced) => {
       setSubjects(synced);
+      void reconcileSubjectsWithDocs(synced);
     });
-    window.addEventListener("exam_buddy_subjects_updated", load);
-    return () => window.removeEventListener("exam_buddy_subjects_updated", load);
-  }, [user]);
+    window.addEventListener("exam_buddy_subjects_updated", loadOnly);
+    window.addEventListener("exam_buddy_documents_updated", loadAndReconcile);
+    return () => {
+      window.removeEventListener("exam_buddy_subjects_updated", loadOnly);
+      window.removeEventListener("exam_buddy_documents_updated", loadAndReconcile);
+    };
+  }, [user, reconcileSubjectsWithDocs]);
 
   // Compute degree counts
   const degreeCounts = useMemo(() => {
@@ -151,7 +312,7 @@ export default function SubjectsPage() {
           ...s,
           units: nextUnits,
           totalUnits: nextUnits.length,
-          totalTopics: nextUnits.length * 3,
+          totalTopics: nextUnits.reduce((acc, u) => acc + (u.topics?.length || 0), 0),
         };
         void updateUserSubjectWithSync(updated);
         return updated;

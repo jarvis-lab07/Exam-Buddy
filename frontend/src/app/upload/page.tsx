@@ -1,13 +1,8 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { Suspense, useState, useEffect } from "react";
+import { useSearchParams } from "next/navigation";
 import {
-  UploadCloud,
-  HardDrive,
-  Cpu,
-  Layers,
-  Sparkles,
-  Database,
   ArrowUpRight,
   CheckCircle2,
   Cloud,
@@ -15,7 +10,7 @@ import {
 import { FileDropzone } from "@/components/upload/FileDropzone";
 import { DocumentLibrary } from "@/components/upload/DocumentLibrary";
 import { GoogleDrivePickerModal } from "@/components/upload/GoogleDrivePickerModal";
-import { DocumentUploadItem } from "@/types";
+import { DocumentUploadItem, Flashcard } from "@/types";
 import { isDriveConnectedInStorage, getDriveStorageQuota } from "@/lib/google-drive-service";
 import { useAuth } from "@/contexts/AuthContext";
 import { readScopedJson, writeScopedJson } from "@/lib/user-storage";
@@ -25,9 +20,29 @@ import {
   deleteDocumentFromCloud,
 } from "@/lib/db-service";
 import { deleteCardsForSubject } from "@/lib/mock-interview-service";
+import { getUserSubjects, updateUserSubjectWithSync } from "@/lib/subject-service";
+import {
+  doesDocumentMatchSubject,
+  isPlaceholderUnitTitle,
+  syncSubjectWithDocuments,
+  type ParsedSyllabusUnit,
+} from "@/lib/subject-unit-sync";
+import {
+  getActiveProvider,
+  getStoredApiKeys,
+  getSelectedModel,
+  getOllamaEndpoint,
+  getOllamaModel,
+  hydrateEncryptedApiKeys,
+} from "@/lib/ai-service";
 
-export default function UploadPage() {
+function UploadPageContent() {
   const { user } = useAuth();
+  const searchParams = useSearchParams();
+  const initialSubjectId = searchParams.get("subject") || undefined;
+  const rawUnitParam = searchParams.get("unit");
+  const initialUnitNumber = rawUnitParam ? parseInt(rawUnitParam, 10) || undefined : undefined;
+
   const [documents, setDocuments] = useState<DocumentUploadItem[]>([]);
   const [isDriveModalOpen, setIsDriveModalOpen] = useState(false);
 
@@ -51,21 +66,122 @@ export default function UploadPage() {
     return () => window.removeEventListener("exam_buddy_documents_updated", loadDocs);
   }, [user]);
 
+  const syncSubjectUnitsAfterDocChange = async (
+    targetSubjectId: string | undefined,
+    updatedDocs: DocumentUploadItem[],
+    uploadedDoc?: DocumentUploadItem
+  ) => {
+    const subjects = getUserSubjects();
+    const flashcards = readScopedJson<Flashcard[]>("exam_buddy_flashcards", []);
+    const targetSubject = subjects.find(
+      (s) =>
+        (targetSubjectId && s.id === targetSubjectId) ||
+        (uploadedDoc && doesDocumentMatchSubject(uploadedDoc, s))
+    );
+    if (!targetSubject) return;
+
+    const { updatedSubject, changed } = syncSubjectWithDocuments(
+      targetSubject,
+      updatedDocs,
+      flashcards
+    );
+    if (changed) {
+      await updateUserSubjectWithSync(updatedSubject);
+    }
+
+    // If uploaded doc has text and units still have placeholder names or empty topics, try AI enrichment
+    const hasUnresolvedUnits = updatedSubject.units.some(
+      (u) => isPlaceholderUnitTitle(u.title) || u.topics.length === 0
+    );
+    if (uploadedDoc?.rawText && uploadedDoc.rawText.trim().length > 80 && hasUnresolvedUnits) {
+      try {
+        await hydrateEncryptedApiKeys();
+        const provider = getActiveProvider();
+        const providerKeys = {
+          gemini: getStoredApiKeys("gemini"),
+          groq: getStoredApiKeys("groq"),
+          openai: getStoredApiKeys("openai"),
+          anthropic: getStoredApiKeys("anthropic"),
+        };
+        const hasAnyKey =
+          Object.values(providerKeys).some((arr) => arr.length > 0) ||
+          provider === "ollama";
+        if (!hasAnyKey) return;
+
+        const matchingDocs = updatedDocs.filter((d) =>
+          doesDocumentMatchSubject(d, updatedSubject)
+        );
+        const context = matchingDocs
+          .map(
+            (d) =>
+              `[File: ${d.title} | Unit Hint: ${d.unitTitle || "Auto"}]\n${(d.rawText || d.summary || "").slice(0, 2500)}`
+          )
+          .join("\n\n")
+          .slice(0, 12000);
+
+        const res = await fetch("/api/exam-tools", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mode: "extract_units",
+            subjectCode: updatedSubject.code,
+            subjectTitle: updatedSubject.title || updatedSubject.name,
+            ragContext: context,
+            provider,
+            apiKeys: getStoredApiKeys(provider),
+            providerKeys,
+            model: getSelectedModel(provider),
+            ollamaEndpoint: getOllamaEndpoint(),
+            ollamaModel: getOllamaModel(),
+          }),
+        });
+        const data = await res.json();
+        if (data?.generatedBy === "ai" && Array.isArray(data.units) && data.units.length > 0) {
+          const latestSubject =
+            getUserSubjects().find((s) => s.id === updatedSubject.id) || updatedSubject;
+          const aiSync = syncSubjectWithDocuments(latestSubject, updatedDocs, flashcards, {
+            aiExtractedUnits: data.units as ParsedSyllabusUnit[],
+          });
+          if (aiSync.changed) {
+            await updateUserSubjectWithSync(aiSync.updatedSubject);
+          }
+        }
+      } catch {
+        // Deterministic sync already succeeded above
+      }
+    }
+  };
+
   const handleFileUploaded = (item: any) => {
+    const userSubjects = getUserSubjects();
+    const fallbackSubj =
+      (initialSubjectId && userSubjects.find((s) => s.id === initialSubjectId)) ||
+      userSubjects[0];
+    const resolvedSubjectId = item.subjectId || fallbackSubj?.id || "";
+    const resolvedSubjectName =
+      (item.subjectName && item.subjectName !== "Study Subject" ? item.subjectName : "") ||
+      item.subject ||
+      fallbackSubj?.name ||
+      "General Notes";
+    const resolvedSubjectCode =
+      (item.subjectCode && item.subjectCode !== "DOC" ? item.subjectCode : "") ||
+      fallbackSubj?.code ||
+      "DOC";
+
     const sanitizedItem: DocumentUploadItem = {
       id: item.id || `doc-${Date.now()}`,
       title: item.title || item.name || "Imported Document",
-      subjectId: item.subjectId || "cs501",
-      subjectName: item.subjectName || item.subject || "General Knowledge",
-      subjectCode: item.subjectCode || "GK101",
-      subjectColor: item.subjectColor || "#3B82F6",
+      subjectId: resolvedSubjectId,
+      subjectName: resolvedSubjectName,
+      subjectCode: resolvedSubjectCode,
+      subjectColor: item.subjectColor || fallbackSubj?.color || "#3B82F6",
       unitTitle: item.unitTitle || undefined,
       fileType: item.fileType || (item.name?.endsWith(".docx") ? "doc" : "pdf"),
       fileSize: item.fileSize || item.size || "3.2 MB",
       category: item.category || "Lecture Notes",
       status: item.status === "completed" ? "ready" : (item.status || "ready"),
       uploadDate: item.uploadDate || item.uploadedAt || "Just now",
-      pages: item.pages || 14,
+      pages: item.pages || 1,
       vectorCount: item.vectorCount || 210,
       summary: item.summary || "Imported from personal Google Drive storage.",
       keyTopics: Array.isArray(item.keyTopics) ? item.keyTopics : ["Google Drive Sync", "Cloud Notes", "pgvector RAG"],
@@ -81,6 +197,7 @@ export default function UploadPage() {
     writeScopedJson("exam_buddy_documents", updated);
     window.dispatchEvent(new Event("exam_buddy_documents_updated"));
     void upsertDocumentToCloud(sanitizedItem);
+    void syncSubjectUnitsAfterDocChange(sanitizedItem.subjectId, updated, sanitizedItem);
   };
 
   const handleDeleteDocument = (id: string) => {
@@ -100,6 +217,9 @@ export default function UploadPage() {
         deleteCardsForSubject(deletedDoc.subjectId, true);
       }
     }
+    if (deletedDoc) {
+      void syncSubjectUnitsAfterDocChange(deletedDoc.subjectId, updated);
+    }
     void deleteDocumentFromCloud(id);
   };
 
@@ -118,9 +238,6 @@ export default function UploadPage() {
     };
     checkDrive();
   }, [isDriveModalOpen]);
-
-  const totalVectors = documents.reduce((acc, d) => acc + (d.vectorCount || 100), 0);
-  const totalPages = documents.reduce((acc, d) => acc + (d.pages || 10), 0);
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
@@ -186,7 +303,11 @@ export default function UploadPage() {
       </div>
 
       {/* Dropzone for Ingestion */}
-      <FileDropzone onFileUploaded={handleFileUploaded} />
+      <FileDropzone
+        onFileUploaded={handleFileUploaded}
+        initialSubjectId={initialSubjectId}
+        initialUnitNumber={initialUnitNumber}
+      />
 
       {/* Vectorized Document Library */}
       <DocumentLibrary
@@ -201,5 +322,13 @@ export default function UploadPage() {
         onFileUploaded={handleFileUploaded}
       />
     </div>
+  );
+}
+
+export default function UploadPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-xs text-[var(--text-muted)]">Loading upload hub...</div>}>
+      <UploadPageContent />
+    </Suspense>
   );
 }

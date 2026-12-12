@@ -47,21 +47,17 @@ export function AddSubjectModal({
       : (title.trim().replace(/\s+/g, "-").slice(0, 6).toUpperCase() + Math.floor(Math.random() * 90 + 10));
     const effectiveCourseCode = courseCode.trim() ? courseCode.trim().toUpperCase() : undefined;
 
-    // Generate initial units
+    // Generate initial units with clean non-misleading defaults (auto-populated on note/syllabus upload)
     const initialUnits = Array.from({ length: Math.max(1, unitCount) }).map(
       (_, index) => ({
         id: `${effectiveCode.toLowerCase().replace(/\s+/g, "-")}-u${index + 1}`,
         unitNumber: index + 1,
-        title: `Unit ${index + 1}: Fundamental Concepts & Core Analysis`,
-        topics: [
-          `Topic ${index + 1}.1: Key Principles`,
-          `Topic ${index + 1}.2: Methodologies`,
-          `Topic ${index + 1}.3: Exam Case Studies`,
-        ],
-        status: (index === 0 ? "in_progress" : "not_started") as "in_progress" | "not_started",
-        progressPercentage: index === 0 ? 25 : 0,
-        notesCount: 2,
-        flashcardsCount: 15,
+        title: `Unit ${index + 1}: Syllabus Pending Upload`,
+        topics: [],
+        status: "not_started" as const,
+        progressPercentage: 0,
+        notesCount: 0,
+        flashcardsCount: 0,
       })
     );
 
@@ -81,13 +77,13 @@ export function AddSubjectModal({
       nextExamDate: examDate,
       totalUnits: initialUnits.length,
       completedUnits: 0,
-      totalTopics: initialUnits.length * 3,
+      totalTopics: 0,
       masteredTopics: 0,
       lastAccessed: "Just now",
       currentUnit: {
         unitNumber: 1,
         title: initialUnits[0].title,
-        progressPercentage: 25,
+        progressPercentage: 0,
       },
       units: initialUnits,
     };

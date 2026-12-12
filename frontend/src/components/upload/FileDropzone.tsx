@@ -37,8 +37,16 @@ import { ESE_REGULAR_TIMETABLES, BRANCH_PRESET_TIMETABLES } from "@/components/c
 import { CalendarCheck, FolderPlus, ArrowRight, X } from "lucide-react";
 import Link from "next/link";
 
+import {
+  detectUnitNumberFromText,
+  deriveUnitTitleFromDocument,
+  extractKeyTopicsFromText,
+} from "@/lib/subject-unit-sync";
+
 interface FileDropzoneProps {
   onFileUploaded: (item: DocumentUploadItem) => void;
+  initialSubjectId?: string;
+  initialUnitNumber?: number;
 }
 
 const CATEGORIES: DocumentCategory[] = [
@@ -53,12 +61,21 @@ const CATEGORIES: DocumentCategory[] = [
 type IngestionStage = "idle" | "uploading" | "extracting" | "vectorizing" | "completed";
 type StorageMode = "gdrive_byos" | "supabase_cloud";
 
-export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
+export function FileDropzone({
+  onFileUploaded,
+  initialSubjectId,
+  initialUnitNumber,
+}: FileDropzoneProps) {
   const { user } = useAuth();
   const [isDragging, setIsDragging] = useState(false);
   const [subjects, setSubjects] = useState<Subject[]>([]);
-  const [selectedSubjectId, setSelectedSubjectId] = useState<string>("");
-  const [selectedCategory, setSelectedCategory] = useState<DocumentCategory>("Mock Interview / Shortlist");
+  const [selectedSubjectId, setSelectedSubjectId] = useState<string>(initialSubjectId || "");
+  const [selectedUnitNumber, setSelectedUnitNumber] = useState<string>(
+    initialUnitNumber ? String(initialUnitNumber) : "auto"
+  );
+  const [selectedCategory, setSelectedCategory] = useState<DocumentCategory>(
+    initialSubjectId || initialUnitNumber ? "Lecture Notes" : "Mock Interview / Shortlist"
+  );
   const [storageMode, setStorageMode] = useState<StorageMode>("gdrive_byos");
   const [shareWithCohort, setShareWithCohort] = useState<boolean>(false);
   const [stage, setStage] = useState<IngestionStage>("idle");
@@ -93,24 +110,39 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
 
   // Load dynamic subjects & sync from cloud
   useEffect(() => {
+    const pickSubject = (list: Subject[], prev: string) => {
+      if (initialSubjectId && list.some((s) => s.id === initialSubjectId)) {
+        return initialSubjectId;
+      }
+      return list.some((s) => s.id === prev) ? prev : list[0]?.id || "";
+    };
     const loadSubjects = () => {
       const list = getUserSubjects();
       setSubjects(list);
       if (list.length > 0) {
-        setSelectedSubjectId((prev) => (list.some((s) => s.id === prev) ? prev : list[0].id));
+        setSelectedSubjectId((prev) => pickSubject(list, prev));
       }
     };
     loadSubjects();
     void syncSubjectsWithCloud().then((synced) => {
       setSubjects(synced);
       if (synced.length > 0) {
-        setSelectedSubjectId((prev) => (synced.some((s) => s.id === prev) ? prev : synced[0].id));
+        setSelectedSubjectId((prev) => pickSubject(synced, prev));
       }
     });
 
     window.addEventListener("exam_buddy_subjects_updated", loadSubjects);
     return () => window.removeEventListener("exam_buddy_subjects_updated", loadSubjects);
-  }, [user]);
+  }, [user, initialSubjectId]);
+
+  useEffect(() => {
+    if (initialSubjectId) {
+      setSelectedSubjectId(initialSubjectId);
+    }
+    if (initialUnitNumber) {
+      setSelectedUnitNumber(String(initialUnitNumber));
+    }
+  }, [initialSubjectId, initialUnitNumber]);
 
   const selectedSubject: Subject | null =
     subjects.find((s) => s.id === selectedSubjectId) ||
@@ -194,6 +226,7 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
       setStage("extracting");
 
       let textContent = "";
+      let extractedPageCount: number | undefined;
       let isScannedPdf = false;
       const lowerFileName = file.name.toLowerCase();
       const isImageFile =
@@ -227,6 +260,7 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
         }
       } else if (lowerFileName.endsWith(".pdf")) {
         const pdfExtract = await extractTextFromPdfFile(file);
+        extractedPageCount = pdfExtract.pageCount;
         if (pdfExtract.success && pdfExtract.text.length > 20) {
           textContent = pdfExtract.text;
         } else {
@@ -278,12 +312,26 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
       const geminiKey = getStoredApiKeys("gemini").find((k) => k.startsWith("AIza"));
       const embeddingApiKey = openAiKey || geminiKey;
 
+      const resolvedUnitNumber =
+        selectedUnitNumber !== "auto"
+          ? parseInt(selectedUnitNumber, 10) || undefined
+          : detectUnitNumberFromText(file.name) || undefined;
+
+      const resolvedUnitTitle = resolvedUnitNumber
+        ? deriveUnitTitleFromDocument(
+            { title: file.name, rawText: textContent },
+            resolvedUnitNumber,
+            selectedSubject
+          )
+        : `${file.name.replace(/\.[^/.]+$/, "")} Module`;
+
       const ingestRes = await fetch("/api/ingest-pdf", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           documentId: docId,
           subjectId: selectedSubject.id,
+          unitId: resolvedUnitTitle,
           title: file.name,
           rawText: textContent,
           apiKey: embeddingApiKey,
@@ -302,6 +350,8 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
       else if (ext === "doc" || ext === "docx") fileType = "doc";
       else if (ext === "txt" || ext === "notes" || ext === "md") fileType = "notes";
 
+      const extractedTopics = textContent ? extractKeyTopicsFromText(textContent, 5) : [];
+
       const newItem: DocumentUploadItem = {
         id: ingestData.documentId || docId,
         title: file.name,
@@ -309,18 +359,21 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
         subjectName: selectedSubject.name,
         subjectCode: selectedSubject.code,
         subjectColor: selectedSubject.color,
-        unitTitle: `${file.name.replace(/\.[^/.]+$/, "")} Module`,
+        unitTitle: resolvedUnitTitle,
         fileType,
         fileSize: `${sizeMb} MB`,
         category: selectedCategory,
         status: "vectorized",
         uploadDate: "Just now",
-        pages: Math.max(4, Math.floor(Math.random() * 30) + 5),
+        pages: extractedPageCount || Math.max(1, Math.ceil((textContent?.length || 1500) / 1800)),
         vectorCount: ingestData.totalChunks ? ingestData.totalChunks * 8 : 96,
         summary: storageMode === "gdrive_byos"
           ? `Uploaded to Google Drive (/Exam-Buddy-Notes/) & indexed into ${ingestData.totalChunks || 12} vector chunks.`
           : `Successfully stored in Supabase & indexed into ${ingestData.totalChunks || 12} vector chunks.`,
-        keyTopics: [selectedSubject.name, selectedCategory, storageMode === "gdrive_byos" ? "Google Drive BYOS" : "Cloud Storage"],
+        keyTopics:
+          extractedTopics.length > 0
+            ? extractedTopics
+            : [selectedSubject.name, selectedCategory, storageMode === "gdrive_byos" ? "Google Drive BYOS" : "Cloud Storage"],
         fileUrl: storageResult?.publicUrl || gdriveResult?.driveUrl || undefined,
         driveWebLink: gdriveResult?.driveUrl || undefined,
         rawText: textContent ? textContent.slice(0, 50000) : undefined,
@@ -556,7 +609,10 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
           </div>
           <select
             value={selectedSubjectId}
-            onChange={(e) => setSelectedSubjectId(e.target.value)}
+            onChange={(e) => {
+              setSelectedSubjectId(e.target.value);
+              setSelectedUnitNumber("auto");
+            }}
             disabled={stage !== "idle"}
             className="w-full h-10 px-3 rounded-xl bg-[var(--input-bg)] border border-[var(--input-border)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-cyan-500/50"
           >
@@ -570,6 +626,32 @@ export function FileDropzone({ onFileUploaded }: FileDropzoneProps) {
               <option value="">No subjects added yet - Click Configure</option>
             )}
           </select>
+
+          {selectedSubject && (
+            <div className="pt-1">
+              <select
+                value={selectedUnitNumber}
+                onChange={(e) => setSelectedUnitNumber(e.target.value)}
+                disabled={stage !== "idle"}
+                aria-label="Target Unit"
+                className="w-full h-9 px-3 rounded-xl bg-[var(--input-bg)] border border-[var(--input-border)] text-[11px] text-[var(--text-secondary)] focus:outline-none focus:border-cyan-500/50"
+              >
+                <option value="auto">Target Unit: Auto-detect from filename / syllabus</option>
+                {(selectedSubject.units || []).map((u) => (
+                  <option key={u.id} value={String(u.unitNumber)}>
+                    Unit {u.unitNumber}: {u.title.replace(/^Unit\s*\d+\s*[:\-–—]?\s*/i, "") || `Unit ${u.unitNumber}`}
+                  </option>
+                ))}
+                {Array.from({ length: 8 }, (_, idx) => idx + 1)
+                  .filter((num) => !(selectedSubject.units || []).some((u) => u.unitNumber === num))
+                  .map((num) => (
+                    <option key={`extra-u-${num}`} value={String(num)}>
+                      Unit {num} (Add / Map as New Unit)
+                    </option>
+                  ))}
+              </select>
+            </div>
+          )}
         </div>
 
         {/* Category Selector */}

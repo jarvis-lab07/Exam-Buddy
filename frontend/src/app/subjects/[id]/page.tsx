@@ -2,7 +2,7 @@
 
 export const runtime = 'edge';
 
-import React, { use, useState, useMemo, useEffect } from "react";
+import React, { use, useState, useMemo, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -17,10 +17,11 @@ import {
   Copy,
   Award,
   MoreHorizontal,
-  ArrowLeftCircle,
   Eye,
   UploadCloud,
   Bot,
+  RefreshCw,
+  Plus,
 } from "lucide-react";
 import {
   getUserSubjects,
@@ -33,8 +34,24 @@ import { useAuth } from "@/contexts/AuthContext";
 import { UnitListItem } from "@/components/subjects/UnitListItem";
 import { PyqFrequencyModal } from "@/components/subjects/PyqFrequencyModal";
 import { ExamAnswerStructurerModal } from "@/components/subjects/ExamAnswerStructurerModal";
-import { Subject } from "@/types";
-import { cn } from "@/lib/utils";
+import { DocumentUploadItem, Flashcard, Subject, Unit } from "@/types";
+import { readScopedJson, writeScopedJson } from "@/lib/user-storage";
+import { fetchDocumentsFromCloud } from "@/lib/db-service";
+import {
+  doesDocumentMatchSubject,
+  fetchSubjectChunksFromCloud,
+  isPlaceholderUnitTitle,
+  syncSubjectWithDocuments,
+  type ParsedSyllabusUnit,
+} from "@/lib/subject-unit-sync";
+import {
+  getActiveProvider,
+  getStoredApiKeys,
+  getSelectedModel,
+  getOllamaEndpoint,
+  getOllamaModel,
+  hydrateEncryptedApiKeys,
+} from "@/lib/ai-service";
 
 export default function SubjectDetailPage({
   params,
@@ -49,18 +66,152 @@ export default function SubjectDetailPage({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [isPyqOpen, setIsPyqOpen] = useState(false);
   const [isStructurerOpen, setIsStructurerOpen] = useState(false);
+  const [syncingUnits, setSyncingUnits] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const aiSyncedRef = useRef(false);
+
+  const reconcileSubjectUnits = useCallback(
+    async (targetList: Subject[], useAI: boolean = false) => {
+      const target = targetList.find((s) => s.id === resolvedParams.id);
+      if (!target) return;
+
+      let docs = readScopedJson<DocumentUploadItem[]>("exam_buddy_documents", []);
+      const cloudDocs = await fetchDocumentsFromCloud();
+      if (cloudDocs !== null) {
+        const localMap = new Map((Array.isArray(docs) ? docs : []).map((d) => [d.id, d]));
+        docs = cloudDocs.map((cd) => {
+          const ld = localMap.get(cd.id);
+          return ld
+            ? {
+                ...cd,
+                rawText: cd.rawText || ld.rawText,
+                keyTopics: cd.keyTopics?.length ? cd.keyTopics : ld.keyTopics,
+                unitTitle: cd.unitTitle || ld.unitTitle,
+                pages: ld.pages || cd.pages,
+              }
+            : cd;
+        });
+        writeScopedJson("exam_buddy_documents", docs);
+      } else if (!Array.isArray(docs)) {
+        docs = [];
+      }
+
+      const cards = readScopedJson<Flashcard[]>("exam_buddy_flashcards", []);
+      const matchingDocs = docs.filter((d) => doesDocumentMatchSubject(d, target));
+
+      // Hydrate missing rawText from Supabase document_chunks when needed
+      let enrichedDocs = docs;
+      const missingTextDocs = matchingDocs.filter((d) => !d.rawText || d.rawText.trim().length < 20);
+      if (matchingDocs.length > 0 && missingTextDocs.length === matchingDocs.length) {
+        const cloudChunkText = await fetchSubjectChunksFromCloud(
+          target.id,
+          matchingDocs.map((d) => d.id)
+        );
+        if (cloudChunkText) {
+          enrichedDocs = docs.map((d) =>
+            doesDocumentMatchSubject(d, target) && !d.rawText
+              ? { ...d, rawText: cloudChunkText }
+              : d
+          );
+        }
+      }
+
+      let aiExtractedUnits: ParsedSyllabusUnit[] | undefined;
+      const hasPlaceholderOrEmpty = (target.units || []).some(
+        (u) => isPlaceholderUnitTitle(u.title) || u.topics.length === 0
+      );
+      const shouldTryAI = useAI || (hasPlaceholderOrEmpty && !aiSyncedRef.current);
+      if (shouldTryAI && matchingDocs.length > 0) {
+        aiSyncedRef.current = true;
+        await hydrateEncryptedApiKeys();
+        const provider = getActiveProvider();
+        const providerKeys = {
+          gemini: getStoredApiKeys("gemini"),
+          groq: getStoredApiKeys("groq"),
+          openai: getStoredApiKeys("openai"),
+          anthropic: getStoredApiKeys("anthropic"),
+        };
+        const context = matchingDocs
+          .map((d) => {
+            const enriched = enrichedDocs.find((ed) => ed.id === d.id) || d;
+            return `[File: ${enriched.title} | Unit Hint: ${enriched.unitTitle || "Auto"}]\n${(
+              enriched.rawText ||
+              enriched.summary ||
+              ""
+            ).slice(0, 2500)}`;
+          })
+          .join("\n\n")
+          .slice(0, 12000);
+
+        if (context.trim().length > 20) {
+          try {
+            const res = await fetch("/api/exam-tools", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                mode: "extract_units",
+                subjectCode: target.code,
+                subjectTitle: target.title || target.name,
+                units: target.units,
+                ragContext: context,
+                provider,
+                apiKeys: getStoredApiKeys(provider),
+                providerKeys,
+                model: getSelectedModel(provider),
+                ollamaEndpoint: getOllamaEndpoint(),
+                ollamaModel: getOllamaModel(),
+              }),
+            });
+            const data = await res.json();
+            if (Array.isArray(data?.units) && data.units.length > 0) {
+              aiExtractedUnits = data.units as ParsedSyllabusUnit[];
+            }
+          } catch {
+            // Fall back to deterministic extraction
+          }
+        }
+      }
+
+      const { updatedSubject, changed } = syncSubjectWithDocuments(
+        target,
+        enrichedDocs,
+        cards,
+        { aiExtractedUnits }
+      );
+
+      if (changed) {
+        setSubjectsState((prev) =>
+          prev.map((s) => (s.id === updatedSubject.id ? updatedSubject : s))
+        );
+        await updateUserSubjectWithSync(updatedSubject);
+      }
+
+      return { matchedCount: matchingDocs.length, changed, unitCount: updatedSubject.units.length };
+    },
+    [resolvedParams.id]
+  );
 
   useEffect(() => {
-    const load = () => {
+    const loadOnly = () => {
       setSubjectsState(getUserSubjects());
     };
-    load();
+    const loadAndReconcile = () => {
+      const local = getUserSubjects();
+      setSubjectsState(local);
+      void reconcileSubjectUnits(local, false);
+    };
+    loadAndReconcile();
     void syncSubjectsWithCloud().then((synced) => {
       setSubjectsState(synced);
+      void reconcileSubjectUnits(synced, false);
     });
-    window.addEventListener("exam_buddy_subjects_updated", load);
-    return () => window.removeEventListener("exam_buddy_subjects_updated", load);
-  }, [user]);
+    window.addEventListener("exam_buddy_subjects_updated", loadOnly);
+    window.addEventListener("exam_buddy_documents_updated", loadAndReconcile);
+    return () => {
+      window.removeEventListener("exam_buddy_subjects_updated", loadOnly);
+      window.removeEventListener("exam_buddy_documents_updated", loadAndReconcile);
+    };
+  }, [user, reconcileSubjectUnits]);
 
   const subject = useMemo(
     () => subjectsState.find((s) => s.id === resolvedParams.id),
@@ -114,12 +265,72 @@ export default function SubjectDetailPage({
           ...s,
           units: nextUnits,
           totalUnits: nextUnits.length,
-          totalTopics: nextUnits.length * 3,
+          totalTopics: nextUnits.reduce((acc, u) => acc + (u.topics?.length || 0), 0),
         };
         void updateUserSubjectWithSync(updated);
         return updated;
       })
     );
+  };
+
+  const handleUpdateUnit = (subjectId: string, updatedUnit: Unit) => {
+    setSubjectsState((prev) =>
+      prev.map((s) => {
+        if (s.id !== subjectId) return s;
+        const nextUnits = (s.units || []).map((u) =>
+          u.id === updatedUnit.id ? updatedUnit : u
+        );
+        const updated = {
+          ...s,
+          units: nextUnits,
+          totalUnits: nextUnits.length,
+          totalTopics: nextUnits.reduce((acc, u) => acc + (u.topics?.length || 0), 0),
+        };
+        void updateUserSubjectWithSync(updated);
+        return updated;
+      })
+    );
+  };
+
+  const handleAddUnit = () => {
+    const nextNum =
+      units.reduce((max, u) => Math.max(max, u.unitNumber || 0), 0) + 1;
+    const newUnit: Unit = {
+      id: `${subject.code.toLowerCase().replace(/\s+/g, "-")}-u${nextNum}-${Date.now()}`,
+      subjectId: subject.id,
+      unitNumber: nextNum,
+      title: `Unit ${nextNum}: Syllabus Pending Upload`,
+      topics: [],
+      status: "not_started",
+      progressPercentage: 0,
+      notesCount: 0,
+      flashcardsCount: 0,
+    };
+    const nextUnits = [...units, newUnit];
+    const updated: Subject = {
+      ...subject,
+      units: nextUnits,
+      totalUnits: nextUnits.length,
+      totalTopics: nextUnits.reduce((acc, u) => acc + (u.topics?.length || 0), 0),
+    };
+    setSubjectsState((prev) => prev.map((s) => (s.id === subject.id ? updated : s)));
+    void updateUserSubjectWithSync(updated);
+  };
+
+  const handleManualSyncUnits = async () => {
+    setSyncingUnits(true);
+    setSyncNotice(null);
+    try {
+      const res = await reconcileSubjectUnits(subjectsState, true);
+      if (res && res.matchedCount > 0) {
+        setSyncNotice(`Synced ${res.unitCount} unit(s) from ${res.matchedCount} uploaded file(s).`);
+      } else {
+        setSyncNotice("No uploaded documents found for this subject yet.");
+      }
+      setTimeout(() => setSyncNotice(null), 4000);
+    } finally {
+      setSyncingUnits(false);
+    }
   };
 
   const handleToggleUnitStatus = (subjectId: string, unitId: string) => {
@@ -409,10 +620,40 @@ export default function SubjectDetailPage({
 
       {/* Unit Syllabus Tree */}
       <div className="space-y-3">
-        <h2 className="text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
-          <BookOpen className="w-4 h-4 text-indigo-400" />
-          Units & Topic Modules ({units.length})
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
+            <BookOpen className="w-4 h-4 text-indigo-400" />
+            Units &amp; Topic Modules ({units.length})
+          </h2>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleManualSyncUnits()}
+              disabled={syncingUnits}
+              className="px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30 text-xs font-semibold flex items-center gap-1.5 transition-all disabled:opacity-60"
+              title="Extract real unit names, topics, and counts from uploaded notes and syllabus"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${syncingUnits ? "animate-spin" : ""}`} />
+              <span>{syncingUnits ? "Syncing..." : "Sync Units from Notes"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleAddUnit}
+              className="px-3 py-1.5 rounded-xl bg-[var(--input-bg)] hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-card)] text-xs font-semibold flex items-center gap-1 transition-all"
+            >
+              <Plus className="w-3.5 h-3.5 text-indigo-400" />
+              <span>Add Unit</span>
+            </button>
+          </div>
+        </div>
+
+        {syncNotice && (
+          <div className="px-3.5 py-2 rounded-xl bg-cyan-500/10 border border-cyan-500/25 text-xs text-cyan-700 dark:text-cyan-300 font-medium">
+            {syncNotice}
+          </div>
+        )}
 
         <div className="space-y-3">
           {units.map((unit) => (
@@ -420,9 +661,11 @@ export default function SubjectDetailPage({
               key={unit.id}
               unit={unit}
               subjectId={subject.id}
+              subjectTitle={subject.title || subject.name}
               subjectColor={subjectColor}
               onRemove={handleRemoveUnit}
               onToggleStatus={handleToggleUnitStatus}
+              onUpdateUnit={handleUpdateUnit}
             />
           ))}
         </div>
@@ -432,14 +675,17 @@ export default function SubjectDetailPage({
       <PyqFrequencyModal
         isOpen={isPyqOpen}
         onClose={() => setIsPyqOpen(false)}
+        subjectId={subject.id}
         subjectCode={subject.code}
         subjectTitle={subject.title || subject.name}
+        subjectUnits={units}
       />
 
       {/* 5/10-Mark Answer Structurer & Formula Sheet Modal */}
       <ExamAnswerStructurerModal
         isOpen={isStructurerOpen}
         onClose={() => setIsStructurerOpen(false)}
+        subjectId={subject.id}
         subjectTitle={subject.title || subject.name}
         unitTitle={units[0]?.title || "Unit 1: Core Fundamentals"}
         topicTitle={units[0]?.topics?.[0] || `${subject.title || subject.name} Key Concept`}

@@ -44,7 +44,8 @@ import { Trash2 } from "lucide-react";
 
 function FlashcardsContent() {
   const searchParams = useSearchParams();
-  const initialSubjectParam = searchParams.get("filterSubject") || "";
+  const initialSubjectParam =
+    searchParams.get("filterSubject") || searchParams.get("subject") || "";
   const initialDeckParam = searchParams.get("filterDeck") || "";
   const initialBattleParam = searchParams.get("battle") || "";
   const { user } = useAuth();

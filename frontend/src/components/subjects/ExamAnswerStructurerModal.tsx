@@ -8,14 +8,25 @@ import {
   type StructuredAnswer,
   type UnitFormulaSheet,
 } from '@/lib/exam-structurer';
-import { getActiveProvider, getStoredApiKeys, getSelectedModel, getOllamaEndpoint, getOllamaModel } from '@/lib/ai-service';
+import {
+  getActiveProvider,
+  getStoredApiKeys,
+  getSelectedModel,
+  getOllamaEndpoint,
+  getOllamaModel,
+  hydrateEncryptedApiKeys,
+} from '@/lib/ai-service';
 import { logAIResponse } from '@/lib/ai-gateway/logger';
 import { retrieveRagContext } from '@/lib/rag-service';
+import { readScopedJson } from '@/lib/user-storage';
+import { doesDocumentMatchSubject, fetchSubjectChunksFromCloud } from '@/lib/subject-unit-sync';
+import type { DocumentUploadItem } from '@/types';
 
 interface ExamAnswerStructurerModalProps {
   isOpen: boolean;
   onClose: () => void;
   topicTitle: string;
+  subjectId?: string;
   subjectTitle: string;
   unitTitle: string;
 }
@@ -24,6 +35,7 @@ export function ExamAnswerStructurerModal({
   isOpen,
   onClose,
   topicTitle,
+  subjectId,
   subjectTitle,
   unitTitle,
 }: ExamAnswerStructurerModalProps) {
@@ -32,7 +44,7 @@ export function ExamAnswerStructurerModal({
   const [customTopic, setCustomTopic] = useState(topicTitle || 'Core Syllabus Topic');
   const [loading, setLoading] = useState(false);
   const [answer, setAnswer] = useState<StructuredAnswer>(() =>
-    generateStructuredAnswer(topicTitle || 'Core Syllabus Topic', 10)
+    generateStructuredAnswer(topicTitle || 'Core Syllabus Topic', 10, { subjectTitle, unitTitle })
   );
   const [formulaSheet, setFormulaSheet] = useState<UnitFormulaSheet>(() =>
     generateUnitFormulaSheet(subjectTitle || 'Course', unitTitle || 'Unit 1', 1)
@@ -47,12 +59,51 @@ export function ExamAnswerStructurerModal({
   const generateContent = useCallback(
     async (tab: 'answer' | 'formula', targetTopic: string, targetMarks: 5 | 10) => {
       setLoading(true);
+      let ragContext = '';
       try {
+        await hydrateEncryptedApiKeys();
         const provider = getActiveProvider();
         const selectedModel = getSelectedModel(provider);
+        const providerKeys = {
+          gemini: getStoredApiKeys('gemini'),
+          groq: getStoredApiKeys('groq'),
+          openai: getStoredApiKeys('openai'),
+          anthropic: getStoredApiKeys('anthropic'),
+        };
         const startedAt = Date.now();
-        const ragMatches = await retrieveRagContext(`${subjectTitle} ${unitTitle} ${targetTopic}`, 'scope3_subject');
-        const ragContext = ragMatches.map((m) => m.content).join('\n\n');
+
+        const docs = readScopedJson<DocumentUploadItem[]>('exam_buddy_documents', []);
+        const matchedDocs = docs.filter((d) =>
+          doesDocumentMatchSubject(d, {
+            id: subjectId || '',
+            code: '',
+            name: subjectTitle,
+            title: subjectTitle,
+          })
+        );
+        const localDocText = matchedDocs
+          .filter((d) => d.rawText && d.rawText.trim().length > 15)
+          .map((d) => `[${d.title}]:\n${d.rawText!.slice(0, 2000)}`)
+          .join('\n\n')
+          .slice(0, 6000);
+
+        const ragMatches = await retrieveRagContext(
+          `${subjectTitle} ${unitTitle} ${targetTopic}`,
+          'scope3_subject',
+          subjectId
+        );
+        const realRagText = ragMatches
+          .filter((m) => !m.id.startsWith('mock-section-'))
+          .map((m) => m.content)
+          .join('\n\n');
+
+        ragContext = realRagText || localDocText;
+        if (!ragContext && matchedDocs.length > 0) {
+          ragContext = await fetchSubjectChunksFromCloud(
+            subjectId,
+            matchedDocs.map((d) => d.id)
+          );
+        }
 
         const res = await fetch('/api/exam-tools', {
           method: 'POST',
@@ -66,6 +117,7 @@ export function ExamAnswerStructurerModal({
             ragContext,
             provider,
             apiKeys: getStoredApiKeys(provider),
+            providerKeys,
             model: selectedModel,
             ollamaEndpoint: getOllamaEndpoint(),
             ollamaModel: getOllamaModel(),
@@ -92,13 +144,16 @@ export function ExamAnswerStructurerModal({
           setFormulaSheet(data.formulaSheet);
         }
       } catch {
-        if (tab === 'answer') setAnswer(generateStructuredAnswer(targetTopic, targetMarks));
-        else setFormulaSheet(generateUnitFormulaSheet(subjectTitle, unitTitle, 1));
+        if (tab === 'answer') {
+          setAnswer(generateStructuredAnswer(targetTopic, targetMarks, { subjectTitle, unitTitle, ragContext }));
+        } else {
+          setFormulaSheet(generateUnitFormulaSheet(subjectTitle, unitTitle, 1, ragContext));
+        }
       } finally {
         setLoading(false);
       }
     },
-    [subjectTitle, unitTitle]
+    [subjectId, subjectTitle, unitTitle]
   );
 
   useEffect(() => {

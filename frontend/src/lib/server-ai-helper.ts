@@ -11,6 +11,7 @@ export type ServerAIProvider = 'gemini' | 'groq' | 'openai' | 'anthropic' | 'oll
 export interface ServerAICompletionRequest {
   provider?: ServerAIProvider;
   apiKeys?: string[];
+  providerKeys?: Partial<Record<ServerAIProvider, string[]>>;
   model?: string;
   systemPrompt: string;
   userPrompt: string;
@@ -40,6 +41,11 @@ function getEnvKeys(provider: ServerAIProvider): string[] {
   return candidates.filter((k): k is string => isUsableApiKey(k)).map((k) => k.trim());
 }
 
+function isLocalhostEndpoint(endpoint?: string): boolean {
+  const clean = (endpoint || 'http://localhost:11434').toLowerCase();
+  return clean.includes('localhost') || clean.includes('127.0.0.1') || clean.includes('0.0.0.0');
+}
+
 async function callGemini(
   keys: string[],
   model: string,
@@ -48,16 +54,18 @@ async function callGemini(
   temperature: number,
   maxTokens: number
 ): Promise<ServerAICompletionResult | null> {
-  const models = buildModelsToTry(model || 'gemini-2.0-flash', GEMINI_FALLBACK_MODELS);
+  const models = buildModelsToTry(model || 'gemini-2.5-flash', GEMINI_FALLBACK_MODELS).slice(0, 4);
+  const invalidKeys = new Set<string>();
   for (const targetModel of models) {
     for (const key of keys) {
+      if (invalidKeys.has(key)) continue;
       try {
         const res = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${key}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            signal: AbortSignal.timeout(15000),
+            signal: AbortSignal.timeout(12000),
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: systemPrompt }] },
               contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
@@ -65,7 +73,10 @@ async function callGemini(
             }),
           }
         );
-        if (!res.ok) continue;
+        if (!res.ok) {
+          if (res.status === 401 || res.status === 403) invalidKeys.add(key);
+          continue;
+        }
         const json = await res.json();
         const parts = json?.candidates?.[0]?.content?.parts;
         const text = Array.isArray(parts)
@@ -234,14 +245,20 @@ export async function completeWithServerAI(
   );
 
   for (const prov of order) {
-    const clientKeys =
+    const perProviderKeys = Array.isArray(req.providerKeys?.[prov])
+      ? req.providerKeys![prov]!
+      : [];
+    const primaryKeys =
       prov === (req.provider || 'gemini') && Array.isArray(req.apiKeys)
-        ? req.apiKeys.filter((k) => isUsableApiKey(k)).map((k) => k.trim())
+        ? req.apiKeys
         : [];
+    const clientKeys = [...primaryKeys, ...perProviderKeys]
+      .filter((k) => isUsableApiKey(k))
+      .map((k) => k.trim());
     const keys = Array.from(new Set([...clientKeys, ...getEnvKeys(prov)]));
 
     if (prov === 'gemini' && keys.length > 0) {
-      const res = await callGemini(keys, req.model || 'gemini-2.0-flash', req.systemPrompt, req.userPrompt, temperature, maxTokens);
+      const res = await callGemini(keys, req.model || 'gemini-2.5-flash', req.systemPrompt, req.userPrompt, temperature, maxTokens);
       if (res) return res;
     } else if (prov === 'groq' && keys.length > 0) {
       const res = await callOpenAICompatible(
@@ -273,8 +290,12 @@ export async function completeWithServerAI(
       const res = await callAnthropic(keys, req.model || 'claude-3-5-sonnet-20241022', req.systemPrompt, req.userPrompt, maxTokens);
       if (res) return res;
     } else if (prov === 'ollama') {
+      const endpoint = req.ollamaEndpoint || 'http://localhost:11434';
+      if (process.env.VERCEL === '1' && isLocalhostEndpoint(endpoint)) {
+        continue;
+      }
       const res = await callOllama(
-        req.ollamaEndpoint || 'http://localhost:11434',
+        endpoint,
         req.ollamaModel || req.model || 'llama3.2',
         req.systemPrompt,
         req.userPrompt,

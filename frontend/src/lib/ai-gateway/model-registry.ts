@@ -3,6 +3,19 @@ import { ModelMetadata, AIProvider } from "./types";
 export const DEFAULT_MODELS: ModelMetadata[] = [
   // Google Gemini
   {
+    id: "gemini-2.5-flash",
+    provider: "gemini",
+    displayName: "Gemini 2.5 Flash",
+    contextWindow: 1000000,
+    maxOutputTokens: 8192,
+    streamingSupport: true,
+    visionSupport: true,
+    toolCallingSupport: true,
+    enabled: true,
+    priority: 1,
+    notes: "Recommended for ultra-fast response, high accuracy & large syllabus context.",
+  },
+  {
     id: "gemini-1.5-flash",
     provider: "gemini",
     displayName: "Gemini 1.5 Flash",
@@ -12,8 +25,8 @@ export const DEFAULT_MODELS: ModelMetadata[] = [
     visionSupport: true,
     toolCallingSupport: true,
     enabled: true,
-    priority: 1,
-    notes: "Recommended for ultra-fast response, high accuracy & large syllabus context.",
+    priority: 2,
+    notes: "Legacy fast Gemini model with large syllabus context.",
   },
   {
     id: "gemini-1.5-pro",
@@ -25,7 +38,7 @@ export const DEFAULT_MODELS: ModelMetadata[] = [
     visionSupport: true,
     toolCallingSupport: true,
     enabled: true,
-    priority: 2,
+    priority: 3,
     notes: "Deep reasoning & complex math / coding proof solving.",
   },
 

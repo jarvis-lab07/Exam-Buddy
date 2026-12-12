@@ -22,8 +22,13 @@ function extractSubQuestions(query: string): SubQuestion[] {
   return subQuestions;
 }
 
-export function generateUniversalAcademicResponse(query: string): string {
-  const q = query.toLowerCase();
+export function generateUniversalAcademicResponse(rawQuery: string): string {
+  // Unwrap CONTEXT MEMORY / Lecture Title wrappers if a caller embedded metadata in the user prompt
+  const lectureTitleMatch = rawQuery.match(/Lecture Title:\s*([^\n]+)/i);
+  const studentQuestionMatch = rawQuery.match(/STUDENT QUESTION[^:]*:\s*([\s\S]+)/i);
+  const query = studentQuestionMatch ? studentQuestionMatch[1].trim() : rawQuery.trim();
+  const combinedSearchText = `${lectureTitleMatch?.[1] || ""} ${query}`;
+  const q = combinedSearchText.toLowerCase();
   const subQuestions = extractSubQuestions(query);
 
   // ─── 1. Case Studies & Cybersecurity / ICS / SOC / Threat Detection ───
@@ -234,8 +239,44 @@ export function generateUniversalAcademicResponse(query: string): string {
     );
   }
 
-  // ─── 5. Universal Dynamic Breakdown for ANY User Query / Sub-Questions ───
-  const subjectTitle = query.split(/[\n\.\?\:]/)[0].trim().slice(0, 80) || "Engineering Subject Breakdown";
+  // ─── 5. Machine Learning & Linear Regression ───
+  if (
+    q.includes("linear regression") ||
+    q.includes("logistic regression") ||
+    q.includes("gradient descent") ||
+    q.includes("least squares")
+  ) {
+    const topicLabel = lectureTitleMatch?.[1]?.trim() || "Linear Regression";
+    return (
+      `### 📈 Academic Breakdown: ${topicLabel}\n\n` +
+      `**Domain:** Machine Learning / Statistical Modeling\n` +
+      `**Core Objective:** Modeling the linear relationship between a dependent target variable $Y$ and independent feature(s) $X$ to make continuous predictions.\n\n` +
+      `---\n\n` +
+      `### 1. 🎯 Core Equation & Parameter Definitions\n\n` +
+      `$$Y = mX + b \\quad (\\text{or } \\hat{y} = \\theta_0 + \\theta_1 x)$$\n\n` +
+      `* **$Y$ (Dependent Variable):** Target quantity to predict (e.g., House Price, Exam Score).\n` +
+      `* **$X$ (Independent Variable):** Input predictor feature (e.g., Area in sq. ft., Hours Studied).\n` +
+      `* **$m$ (Slope / Weight):** Rate of change in $Y$ for a 1-unit increase in $X$.\n` +
+      `* **$b$ (Y-Intercept / Bias):** Predicted value of $Y$ when $X = 0$.\n\n` +
+      `---\n\n` +
+      `### 2. 📐 Cost Function & Closed-Form Formulas\n\n` +
+      `* **Residual (Error):** $e_i = y_i - \\hat{y}_i$\n` +
+      `* **Mean Squared Error (MSE):** $J(m,b) = \\frac{1}{n}\\sum_{i=1}^{n}(y_i - \\hat{y}_i)^2$\n` +
+      `* **Ordinary Least Squares (OLS) Slope:** $m = \\frac{\\sum (x_i - \\bar{x})(y_i - \\bar{y})}{\\sum (x_i - \\bar{x})^2}$, and **Intercept:** $b = \\bar{y} - m\\bar{x}$\n\n` +
+      `---\n\n` +
+      `### 3. 🎓 University Exam Writing Strategy\n\n` +
+      `* **5-Mark Question:** Write the hypothesis equation $Y = mX + b$, define each term, sketch a scatter plot with best-fit line & residual errors, and state MSE.\n` +
+      `* **10-Mark Question:** Include **(1) Hypothesis & Assumptions**, **(2) OLS / Gradient Descent derivation**, **(3) Worked numerical calculation table ($x, y, x-\\bar{x}, y-\\bar{y}$)**, and **(4) $R^2$ / RMSE evaluation metrics**.\n\n` +
+      `*💡 Note: Connected live AI provider was temporarily unavailable. Connect a free Groq or Gemini API key in the top header for live streaming responses!*`
+    );
+  }
+
+  // ─── 6. Universal Dynamic Breakdown for ANY User Query / Sub-Questions ───
+  const subjectTitle =
+    lectureTitleMatch?.[1]?.trim().slice(0, 80) ||
+    query.split(/[\n\.\?\:]/)[0].trim().slice(0, 80) ||
+    "Academic Topic Breakdown";
+  const displayTopic = lectureTitleMatch?.[1]?.trim() || query.slice(0, 65);
 
   // If the user specified numbered questions (e.g. 1) What is X 2) Advantages and Disadvantages)
   let subQuestionsSection = "";
@@ -273,33 +314,37 @@ export function generateUniversalAcademicResponse(query: string): string {
       `\n---\n\n`;
   }
 
+  const hasSubQuestions = subQuestions.length > 0;
+  const sec3 = hasSubQuestions ? 3 : 2;
+  const sec4 = hasSubQuestions ? 4 : 3;
+  const sec5 = hasSubQuestions ? 5 : 4;
+
   return (
     `### 📚 Academic Examination Dossier: ${subjectTitle}\n\n` +
-    `Here is a structured, university-grade academic breakdown covering the foundational principles, architectural framework, trade-offs, and exam writing guidelines for **"${query.slice(0, 65)}"**.\n\n` +
+    `Here is a structured, university-grade academic breakdown covering the foundational principles, core framework, trade-offs, and exam writing guidelines for **"${displayTopic}"**.\n\n` +
     `---\n\n` +
     `### 1. 🎯 Foundational Principle & Theoretical Scope\n\n` +
-    `* **Core Definition:** This subject encompasses core engineering design principles, computational invariants, and systems engineering workflows.\n` +
-    `* **Architectural Purpose:** Engineered to provide scalable, verifiable, and deterministic outcomes in university coursework and production environments.\n` +
-    `* **Key Mathematical / Logical Foundations:** Involves state transition verification, formal complexity analysis, and resource optimization constraints.\n\n` +
+    `* **Core Definition:** This topic covers fundamental theoretical principles, governing equations, and analytical problem-solving workflows.\n` +
+    `* **Academic Objective:** Designed to build conceptual clarity and verifiable step-by-step derivations for university examinations.\n` +
+    `* **Key Analytical Foundations:** Emphasizes formal definitions, boundary conditions, and structured reasoning.\n\n` +
     `---\n\n` +
     subQuestionsSection +
-    `### 3. ⚖️ System Architecture & Trade-Offs Matrix\n\n` +
-    `| Evaluation Dimension | Primary Operational Strengths | Potential Trade-Offs & Bottlenecks |\n` +
+    `### ${sec3}. ⚖️ Comparative Summary & Key Trade-Offs\n\n` +
+    `| Evaluation Dimension | Primary Strengths | Potential Limitations & Edge Cases |\n` +
     `| :--- | :--- | :--- |\n` +
-    `| **System Performance** | High data throughput and deterministic execution under standard workload envelopes. | High memory utilization and latency degradation during peak boundary spikes. |\n` +
-    `| **Architectural Modularity** | Clean decoupling of components; simplifies unit testing and continuous integration. | Increased interface serialization overhead and network hop latency. |\n` +
-    `| **Reliability & Fault Tolerance** | Redundant failover paths and verified state recovery mechanisms. | Increased hardware infrastructure costs and cluster configuration complexity. |\n` +
-    `| **Security & Access Control** | Enforces principle of least privilege, cryptographic validation, and audit trails. | Operational friction in credentials rotation and key management overhead. |\n\n` +
+    `| **Conceptual Clarity** | Provides a clean, systematic framework for solving standard problems. | Requires validating underlying assumptions before applying formulas. |\n` +
+    `| **Computational / Analytical Cost** | Deterministic, repeatable steps suited for hand calculations and code. | Accuracy degrades if input data violates model constraints or boundary limits. |\n` +
+    `| **Practical Applicability** | Widely applicable across real-world engineering and scientific problems. | Edge cases may require specialized extensions or regularization. |\n\n` +
     `---\n\n` +
-    `### 4. 🛠️ Implementation Workflow & Engineering Blueprint\n\n` +
-    `1. **Phase 1: Requirements Gathering & Invariant Definition:** Establish functional parameters, throughput SLAs, and error margins.\n` +
-    `2. **Phase 2: Architectural Design & Modular Interface Schema:** Design clean API boundaries, schema definitions, and state persistence layers.\n` +
-    `3. **Phase 3: Execution, Stress-Testing & Verification:** Run synthetic benchmarks, edge-case unit test suites, and compliance evaluations.\n` +
-    `4. **Phase 4: Production Deployment & Observability:** Monitor live telemetry metrics, automated health checks, and alerting thresholds.\n\n` +
+    `### ${sec4}. 🛠️ Step-by-Step Study & Problem-Solving Blueprint\n\n` +
+    `1. **Step 1: Identify Given Parameters & Definitions:** Clarify input variables, units, and assumptions.\n` +
+    `2. **Step 2: Apply Governing Formula / Method:** Write the standard equation or algorithm clearly before substituting values.\n` +
+    `3. **Step 3: Solve & Verify Edge Cases:** Perform step-by-step calculations and sanity-check the final result.\n` +
+    `4. **Step 4: Connect to Real-World Examples:** Anchor the theory to a concrete numerical or practical illustration.\n\n` +
     `---\n\n` +
-    `### 5. 🎓 University Exam Mark Distribution Strategy\n\n` +
-    `* **5-Mark Question Strategy:** State the concise definition, list 3 core architectural components, and draw a labeled functional block diagram.\n` +
-    `* **10-Mark Question Strategy:** Present a comprehensive 5-part answer: **(1) Formal Definition & Theory**, **(2) Functional Block Diagram**, **(3) Step-by-Step Logic / Algorithm**, **(4) Comparative Advantages vs. Disadvantages Table**, and **(5) Real-World Industry Application**.\n\n` +
+    `### ${sec5}. 🎓 University Exam Mark Distribution Strategy\n\n` +
+    `* **5-Mark Question Strategy:** State the concise definition, list 3 core properties/components, and draw a labeled diagram.\n` +
+    `* **10-Mark Question Strategy:** Present a comprehensive 5-part answer: **(1) Formal Definition & Theory**, **(2) Labeled Diagram / Graph**, **(3) Step-by-Step Derivation or Numerical Example**, **(4) Advantages vs. Limitations Table**, and **(5) Real-World Application**.\n\n` +
     `*💡 Note: Connected live AI provider was temporarily unavailable. Connect a free Groq or Gemini API key in the top header for live streaming responses!*`
   );
 }
