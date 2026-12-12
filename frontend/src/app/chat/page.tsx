@@ -346,6 +346,7 @@ function TypingCursor() {
 // ─── Scope & Level Labels ───────────────────────────────────────────────────
 
 const SCOPE_LABELS: Record<ChatScope, { label: string; desc: string; icon: React.ComponentType<{ className?: string }> }> = {
+  open_chat: { label: "AI Chat", desc: "ChatGPT & Claude style — ask anything", icon: Sparkles },
   scope1_unit: { label: "Unit Focus", desc: "Deep drilldown on selected study module", icon: BookOpen },
   scope2_multi_unit: { label: "Multi-Unit", desc: "Cross-chapter midterm revision synthesis", icon: Layers },
   scope3_subject: { label: "Full Subject", desc: "Course syllabus exam strategist", icon: GraduationCap },
@@ -395,7 +396,7 @@ function ChatContent() {
   const subjectParam = searchParams.get("subject");
   const queryParam = searchParams.get("q");
 
-  const [activeScope, setActiveScope] = useState<ChatScope>("scope1_unit");
+  const [activeScope, setActiveScope] = useState<ChatScope>(subjectParam ? "scope1_unit" : "open_chat");
   const [explanationLevel, setExplanationLevel] = useState<ExplanationLevel>("medium");
   const [selectedSubject, setSelectedSubject] = useState<string>(subjectParam || "all");
   const [subjects, setSubjects] = useState<Subject[]>([]);
@@ -588,6 +589,7 @@ function ChatContent() {
             provider,
             apiKeys,
             model,
+            strictProvider: apiKeys.length > 0,
             messages: [
               { role: "system", content: systemPrompt },
               ...history,
@@ -790,7 +792,7 @@ function ChatContent() {
           <div className="flex items-center gap-2">
             <h1 className="text-base sm:text-lg font-bold text-theme-primary tracking-tight whitespace-nowrap">AI Tutor</h1>
             <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-600 dark:text-violet-400 border border-violet-500/25 hidden sm:inline-block whitespace-nowrap">
-              RAG 4-Scope
+              {activeScope === "open_chat" ? "Open AI Chat" : "RAG 4-Scope"}
             </span>
           </div>
         </div>
@@ -965,7 +967,7 @@ function ChatContent() {
                   What concept are we mastering today?
                 </h2>
                 <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                  Grounded in your university syllabus, verified textbooks, and past exam questions. Select a prompt below or ask anything.
+                  Ask anything like ChatGPT or Claude—coding, general questions, or exam prep—grounded in your notes whenever relevant.
                 </p>
               </div>
 
@@ -1130,7 +1132,11 @@ function ChatContent() {
               </div>
               <div className="rounded-2xl px-4 py-3 bg-[var(--bg-card)] border border-[var(--border-card)] flex items-center gap-2 text-xs text-[var(--text-muted)] rounded-tl-xs">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-500 dark:text-violet-400" />
-                <span>Searching syllabus notes &amp; generating response...</span>
+                <span>
+                  {activeScope === "open_chat" && selectedSubject === "all"
+                    ? "Thinking..."
+                    : "Searching syllabus notes & generating response..."}
+                </span>
               </div>
             </div>
           )}

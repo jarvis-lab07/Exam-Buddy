@@ -56,6 +56,16 @@ export function LectureAiTutor({
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    setMessages([
+      {
+        id: `msg-init-${workspace.videoId}`,
+        role: "assistant",
+        content: `Hello! I am your AI Lecture Tutor for "${workspace.title}". Ask me any doubt about the video, ask for Hindi/Hinglish explanations, or generate practice questions!`,
+      },
+    ]);
+  }, [workspace.videoId, workspace.title]);
+
+  useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isStreaming]);
 
@@ -81,32 +91,61 @@ export function LectureAiTutor({
       { id: assistantId, role: "assistant", content: "" },
     ]);
 
-    // Construct Context Memory Payload for AI Gateway
-    const contextHeader = `
-CONTEXT MEMORY:
-Lecture Title: ${workspace.title}
-Subject: ${workspace.subjectName || "Academic Lecture"}
-Current Playback Timestamp: ${formatTimestamp(currentTimestampSec)} (${currentTimestampSec} seconds)
-Active Bookmarks Count: ${workspace.bookmarks.length}
-User Notes Count: ${workspace.notes.length}
-    `.trim();
+    const bookmarkSummary =
+      workspace.bookmarks.length > 0
+        ? workspace.bookmarks
+            .slice(0, 6)
+            .map((b) => `[${b.timestampFormatted}] ${b.title}`)
+            .join("; ")
+        : "None yet";
+
+    const contextMemory = [
+      `Lecture Title: ${workspace.title}`,
+      `Subject: ${workspace.subjectName || "Academic Lecture"}`,
+      workspace.topicTitle ? `Topic: ${workspace.topicTitle}` : null,
+      `Current Playback Timestamp: ${formatTimestamp(currentTimestampSec)} (${currentTimestampSec} seconds)`,
+      `Active Bookmarks (${workspace.bookmarks.length}): ${bookmarkSummary}`,
+      `User Notes Count: ${workspace.notes.length}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const recentHistory = messages
+      .slice(1)
+      .filter((m) => m.content.trim().length > 0)
+      .slice(-6)
+      .map((m) => ({
+        role: m.role,
+        content: m.content,
+      }));
 
     try {
       let accumulated = "";
-      await aiGateway.stream(
+      const res = await aiGateway.stream(
         {
           feature: "lecture_tutor",
           messages: [
             {
               role: "system",
-              content: `You are an expert AI University Exam Tutor helping a student who is watching a YouTube lecture. Always refer to the current timestamp [${formatTimestamp(currentTimestampSec)}] when relevant. Give concise, highly structured academic explanations with bullet points and clear examples.`,
+              content:
+                `You are an expert AI University Exam Tutor helping a student watching a YouTube lecture.\n` +
+                `Always tailor your explanation directly to the lecture topic and refer to the current timestamp [${formatTimestamp(currentTimestampSec)}] when relevant.\n` +
+                `Provide clear, structured university-grade explanations with formulas, examples, and exam tips.\n\n` +
+                `LECTURE CONTEXT:\n${contextMemory}`,
             },
+            ...recentHistory,
             {
               role: "user",
-              content: `${contextHeader}\n\nSTUDENT QUESTION AT TIMESTAMP [${formatTimestamp(currentTimestampSec)}]:\n${userText}`,
+              content: userText,
             },
           ],
-          workspaceContext: { videoId: workspace.videoId, timestampSec: currentTimestampSec },
+          workspaceContext: {
+            videoId: workspace.videoId,
+            title: workspace.title,
+            subjectName: workspace.subjectName,
+            topicTitle: workspace.topicTitle,
+            timestampSec: currentTimestampSec,
+          },
         },
         (chunk) => {
           accumulated += chunk;
@@ -115,8 +154,25 @@ User Notes Count: ${workspace.notes.length}
           );
         }
       );
+
+      if (!accumulated.trim() && res?.text) {
+        setMessages((prev) =>
+          prev.map((msg) => (msg.id === assistantId ? { ...msg, content: res.text } : msg))
+        );
+      }
     } catch (e) {
       console.error(e);
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === assistantId && !msg.content
+            ? {
+                ...msg,
+                content:
+                  "Unable to reach the AI provider right now. Please verify your Gemini or Groq API key in the top header and try again.",
+              }
+            : msg
+        )
+      );
     } finally {
       setIsStreaming(false);
     }

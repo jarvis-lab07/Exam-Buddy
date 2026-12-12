@@ -6,8 +6,34 @@ import type { DocumentUploadItem } from '@/types';
 import { getUserSubjects } from '@/lib/subject-service';
 import { doesDocumentMatchSubject } from '@/lib/subject-unit-sync';
 
-export type ChatScope = 'scope1_unit' | 'scope2_multi_unit' | 'scope3_subject' | 'scope4_global';
+export type ChatScope = 'open_chat' | 'scope1_unit' | 'scope2_multi_unit' | 'scope3_subject' | 'scope4_global';
 export type ExplanationLevel = 'simple' | 'medium' | 'exam';
+
+const STOP_WORDS = new Set([
+  'who', 'what', 'where', 'when', 'why', 'how', 'which', 'whom', 'whose',
+  'the', 'and', 'for', 'with', 'from', 'this', 'that', 'these', 'those',
+  'are', 'was', 'were', 'been', 'being', 'have', 'has', 'had', 'does',
+  'did', 'can', 'could', 'will', 'would', 'should', 'may', 'might',
+  'about', 'into', 'over', 'after', 'before', 'between', 'under',
+  'tell', 'give', 'explain', 'define', 'describe', 'please', 'help',
+  'you', 'your', 'our', 'their', 'his', 'her', 'its', 'not', 'but',
+]);
+
+function extractMeaningfulTerms(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 3 && !STOP_WORDS.has(t));
+}
+
+function shouldRetrieveDocumentsForOpenChat(prompt: string, subjectId?: string): boolean {
+  if (subjectId) return true;
+  if (/([a-zA-Z0-9_\-]+\.(pdf|pptx|ppt|docx|doc|txt))/i.test(prompt)) return true;
+  return /\b(notes?|document|documents|pdf|ppt|pptx|slides?|uploaded|syllabus|unit\s*\d+|lecture|module|pyq|study\s+material)\b/i.test(
+    prompt
+  );
+}
 
 export interface RagContextMatch {
   id: string;
@@ -66,11 +92,8 @@ function searchLocalDocumentChunks(
       return true;
     });
 
-    const queryTokens = prompt
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, ' ')
-      .split(/\s+/)
-      .filter((t) => t.length >= 3);
+    const queryTokens = extractMeaningfulTerms(prompt);
+    if (queryTokens.length === 0) return [];
 
     const scored: RagContextMatch[] = [];
 
@@ -82,8 +105,8 @@ function searchLocalDocumentChunks(
         for (const tok of queryTokens) {
           if (lower.includes(tok)) hits++;
         }
-        if (hits > 0 || queryTokens.length === 0) {
-          const score = queryTokens.length > 0 ? Math.min(0.98, 0.45 + (hits / queryTokens.length) * 0.5) : 0.5;
+        if (hits > 0) {
+          const score = Math.min(0.98, 0.45 + (hits / queryTokens.length) * 0.5);
           scored.push({
             id: `${doc.id}-local-${idx}`,
             documentId: doc.title || doc.id,
@@ -105,10 +128,40 @@ function searchLocalDocumentChunks(
  */
 export function getCurriculumFallbackContext(prompt: string, subjectId?: string): RagContextMatch[] {
   const queryLower = prompt.toLowerCase();
-  const isICS = queryLower.includes('ics') || queryLower.includes('cyber') || queryLower.includes('security') || queryLower.includes('crypto') || subjectId === 'ics';
-  const isBIA = queryLower.includes('bia') || queryLower.includes('business intelligence') || subjectId === 'bia';
-  const isCN = queryLower.includes('network') || queryLower.includes('tcp') || queryLower.includes('ip') || subjectId === 'cn';
-  const isDBMS = queryLower.includes('database') || queryLower.includes('sql') || queryLower.includes('dbms') || subjectId === 'dbms';
+  const isAcademicSubjectQuery =
+    queryLower.includes('syllabus') ||
+    queryLower.includes('pyq') ||
+    queryLower.includes('unit') ||
+    queryLower.includes('exam');
+
+  const isICS =
+    queryLower.includes('ics') ||
+    queryLower.includes('cyber') ||
+    queryLower.includes('security') ||
+    queryLower.includes('crypto') ||
+    queryLower.includes('cia triad') ||
+    queryLower.includes('rsa') ||
+    queryLower.includes('aes') ||
+    (subjectId === 'ics' && isAcademicSubjectQuery);
+  const isBIA =
+    queryLower.includes('bia') ||
+    queryLower.includes('business intelligence') ||
+    queryLower.includes('olap') ||
+    queryLower.includes('star schema') ||
+    (subjectId === 'bia' && isAcademicSubjectQuery);
+  const isCN =
+    queryLower.includes('network') ||
+    queryLower.includes('tcp') ||
+    queryLower.includes('osi') ||
+    queryLower.includes('subnet') ||
+    (subjectId === 'cn' && isAcademicSubjectQuery);
+  const isDBMS =
+    queryLower.includes('database') ||
+    queryLower.includes('sql') ||
+    queryLower.includes('dbms') ||
+    queryLower.includes('normalization') ||
+    queryLower.includes('acid') ||
+    (subjectId === 'dbms' && isAcademicSubjectQuery);
 
   if (isICS) {
     return [
@@ -163,7 +216,11 @@ export function getCurriculumFallbackContext(prompt: string, subjectId?: string)
   }
 
   const fileMatch = prompt.match(/([a-zA-Z0-9_\-]+\.(pdf|pptx|ppt|docx|doc|txt))/i);
-  const docName = fileMatch ? fileMatch[1] : 'Requested Study Notes';
+  if (!fileMatch) {
+    return [];
+  }
+
+  const docName = fileMatch[1];
 
   return [
     {
@@ -189,12 +246,16 @@ export async function retrieveRagContext(
   unitId?: string,
   unitIds?: string[]
 ): Promise<RagContextMatch[]> {
+  if (scope === 'open_chat' && !shouldRetrieveDocumentsForOpenChat(prompt, subjectId)) {
+    return [];
+  }
+
   const effectiveUnitIds = unitIds && unitIds.length > 0 ? unitIds : unitId ? [unitId] : undefined;
 
   if (!isSupabaseConfigured()) {
     const localMatches = searchLocalDocumentChunks(
       prompt,
-      scope === 'scope4_global' ? undefined : subjectId,
+      scope === 'scope4_global' || scope === 'open_chat' ? undefined : subjectId,
       scope === 'scope1_unit' || scope === 'scope2_multi_unit' ? effectiveUnitIds : undefined
     );
     return localMatches.length > 0 ? localMatches : getCurriculumFallbackContext(prompt, subjectId);
@@ -231,7 +292,11 @@ export async function retrieveRagContext(
       filterUnit = null;
     } else if (scope === 'scope3_subject') {
       filterUnit = null;
-    } else if (scope === 'scope4_global' || prompt.match(/([a-zA-Z0-9_\-]+\.(pdf|pptx|ppt|docx|doc|txt))/i)) {
+    } else if (
+      scope === 'scope4_global' ||
+      scope === 'open_chat' ||
+      prompt.match(/([a-zA-Z0-9_\-]+\.(pdf|pptx|ppt|docx|doc|txt))/i)
+    ) {
       filterSubject = null;
       filterUnit = null;
     }
@@ -240,7 +305,7 @@ export async function retrieveRagContext(
 
     const { data, error } = await supabase.rpc('match_document_sections', {
       query_embedding: queryEmbedding,
-      match_threshold: 0.15,
+      match_threshold: 0.42,
       match_count: matchCount,
       filter_subject_id: filterSubject,
       filter_unit_id: filterUnit,
@@ -262,19 +327,30 @@ export async function retrieveRagContext(
         if (unitScoped.length > 0) rows = unitScoped.slice(0, 5);
       }
 
-      return rows.slice(0, 5).map((d) => ({
-        id: d.id,
-        documentId: d.document_id,
-        content: d.content,
-        similarity: d.similarity,
-        unitId: d.unit_id ?? null,
-      }));
+      // Filter out weakly related chunks unless they have very high similarity or share meaningful query terms
+      const promptTerms = extractMeaningfulTerms(prompt);
+      const relevantRows = rows.filter((d) => {
+        if (d.similarity >= 0.74) return true;
+        if (promptTerms.length === 0) return false;
+        const lowerContent = d.content.toLowerCase();
+        return promptTerms.some((term) => lowerContent.includes(term));
+      });
+
+      if (relevantRows.length > 0) {
+        return relevantRows.slice(0, 5).map((d) => ({
+          id: d.id,
+          documentId: d.document_id,
+          content: d.content,
+          similarity: d.similarity,
+          unitId: d.unit_id ?? null,
+        }));
+      }
     }
 
     // Fallback to searching local uploaded documents' extracted text before generic mock context
     const localMatches = searchLocalDocumentChunks(
       prompt,
-      scope === 'scope4_global' ? undefined : subjectId,
+      scope === 'scope4_global' || scope === 'open_chat' ? undefined : subjectId,
       scope === 'scope1_unit' || scope === 'scope2_multi_unit' ? effectiveUnitIds : undefined
     );
     if (localMatches.length > 0) {
@@ -299,53 +375,70 @@ export function buildRagSystemPrompt(
   subjectName?: string,
   unitName?: string
 ): string {
+  const contextText = retrievedMatches
+    .map((m, idx) => `[Note Excerpt ${idx + 1}]:\n${m.content}`)
+    .join('\n\n');
+
+  const hasContext = retrievedMatches.length > 0 && contextText.trim().length > 0;
+
+  let depthHint = '';
+  switch (explanationLevel) {
+    case 'simple':
+      depthHint =
+        'Prefer simple, intuitive explanations and relatable analogies when teaching concepts.';
+      break;
+    case 'medium':
+      depthHint =
+        'Balance clarity with technical accuracy, examples, and clean structure.';
+      break;
+    case 'exam':
+      depthHint =
+        'When the user asks an academic or exam-style question, structure the answer cleanly for high marks (definition, core logic/derivation, comparison or diagram if helpful, and key takeaways).';
+      break;
+  }
+
+  if (scope === 'open_chat') {
+    return `You are Exam-Buddy AI, a helpful, intelligent, and conversational AI assistant (in the style of ChatGPT and Claude) built into a student study workspace.
+
+CORE BEHAVIOR:
+1. Answer ANY question the user asks directly, naturally, and accurately—whether it is about university subjects, coding, math, science, writing, general knowledge, current concepts, or everyday/conversational questions.
+2. NEVER refuse a question or claim you can only answer from uploaded documents. If the user asks about a person, general topic, or anything outside study files, answer naturally using your general knowledge (and if a name like "Harshal" is ambiguous or not a well-known public figure, say so naturally and ask for context—never bring up unrelated study PDFs).
+3. ${depthHint}
+4. Format responses cleanly like ChatGPT/Claude: brief and direct for simple questions; well-organized Markdown headings, bullet points, code blocks, tables, or LaTeX ($...$ / $$...$$) when depth is helpful.
+${
+  hasContext
+    ? `\nRELEVANT USER STUDY NOTES (use ONLY if directly relevant to the user's question; otherwise ignore completely and do not mention them):\n${contextText}`
+    : ''
+}`;
+  }
+
   let scopeDescription = '';
   switch (scope) {
     case 'scope1_unit':
-      scopeDescription = `SCOPE: UNIT-LEVEL TUTOR (${unitName || 'Current Unit'}). Focus with high precision on specific lecture concepts, formulas, and definitions.`;
+      scopeDescription = `ACTIVE STUDY FOCUS: ${unitName || 'Current Unit'}${subjectName ? ` (${subjectName})` : ''}.`;
       break;
     case 'scope2_multi_unit':
-      scopeDescription = `SCOPE: MULTI-UNIT IN-SEM EXAM TUTOR. Synthesize concepts across connected units, highlighting comparative distinctions and combined problem solutions.`;
+      scopeDescription = `ACTIVE STUDY FOCUS: Multi-Unit Exam Revision${subjectName ? ` (${subjectName})` : ''}.`;
       break;
     case 'scope3_subject':
-      scopeDescription = `SCOPE: FULL SUBJECT FINAL EXAM TUTOR (${subjectName || 'Current Course'}). Cover broad syllabus blueprints, high-yield repeated questions, and university exam weightages.`;
+      scopeDescription = `ACTIVE STUDY FOCUS: Full Subject Mentor (${subjectName || 'Current Course'}).`;
       break;
     case 'scope4_global':
-      scopeDescription = `SCOPE: GLOBAL ACADEMIC STRATEGIST. Provide cross-course planning, daily schedules, and prioritized study recommendations.`;
+      scopeDescription = `ACTIVE STUDY FOCUS: Cross-Subject Study Strategist & Open AI Mentor.`;
       break;
   }
 
-  let depthInstructions = '';
-  switch (explanationLevel) {
-    case 'simple':
-      depthInstructions = `EXPLANATION DEPTH: SIMPLE (BEGINNER). Use clear analogies, eliminate unnecessary jargon, and explain concepts step-by-step as if teaching a first-year student.`;
-      break;
-    case 'medium':
-      depthInstructions = `EXPLANATION DEPTH: MEDIUM (CONCEPTUAL). Balance theory and real-world implementation, provide standard architectural flowcharts, and explain algorithmic logic.`;
-      break;
-    case 'exam':
-      depthInstructions = `EXPLANATION DEPTH: EXAM-LEVEL (ACADEMIC / FORMULAIC). Structure responses following the university 5/10-mark pattern:
-- Formal Technical Definition & Purpose
-- Architecture Diagram / Text-based Block Diagram
-- Step-by-Step Mathematical Derivation or Algorithm
-- Key Trade-offs, Pros & Cons, and University Exam Tips.`;
-      break;
-  }
-
-  const contextText = retrievedMatches
-    .map((m, idx) => `[Context Chunk ${idx + 1} (Relevance: ${(m.similarity * 100).toFixed(0)}%)]:\n${m.content}`)
-    .join('\n\n');
-
-  return `You are Exam-Buddy, an expert AI Academic Tutor and Exam Preparation Mentor.
+  return `You are Exam-Buddy AI, an expert, conversational AI Tutor and assistant (in the style of ChatGPT and Claude).
 ${scopeDescription}
-${depthInstructions}
-
-VERIFIED SYLLABUS & DOCUMENT CONTEXT:
-${contextText}
+STYLE: ${depthHint}
 
 INSTRUCTIONS:
-1. Ground your answers strictly on the provided syllabus and document context.
-2. If mathematical formulas or derivations are involved, format them using standard LaTeX ($...$ or $$...$$).
-3. If structural architectures or workflows are requested, provide clean Mermaid.js flowcharts (\`\`\`mermaid).
-4. Never hallucinate unsupported university topics. Keep formatting modern, clean, and highly readable.`;
+1. Answer ANY question the user asks directly, naturally, and completely—just like ChatGPT or Claude. Never refuse a question or say "based on the provided document context, there is no mention of..." unless the user explicitly asked whether something is in their notes.
+2. ${
+    hasContext
+      ? `Relevant excerpts from the student's uploaded notes are attached below. If they directly help answer the question, use and reference them; if the user's question is unrelated to those excerpts, ignore the excerpts completely without mentioning them and answer normally using your full knowledge.`
+      : `Use your full general and academic knowledge to give a clear, accurate, well-structured answer.`
+  }
+3. Use clean Markdown formatting (headings, concise bullets, code blocks, tables, and LaTeX $...$ or $$...$$ for math) matched to the complexity of the question.
+${hasContext ? `\nOPTIONAL REFERENCE NOTES:\n${contextText}` : ''}`;
 }

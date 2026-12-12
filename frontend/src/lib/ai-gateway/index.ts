@@ -8,7 +8,23 @@ import {
 import { selectModelForFeature } from "./feature-router";
 import { getModelRegistry } from "./model-registry";
 import { logAIResponse } from "./logger";
-import { getStoredApiKey } from "../ai-service";
+import {
+  getStoredApiKeys,
+  hydrateEncryptedApiKeys,
+  getActiveProvider,
+  getSelectedModel,
+  getOllamaEndpoint,
+  getOllamaModel,
+} from "../ai-service";
+import { formatTimestamp } from "../youtube-service";
+
+const GATEWAY_TO_PROVIDER_MODEL: Record<string, string> = {
+  "groq-llama-3.3-70b": "llama-3.3-70b-versatile",
+  "groq-mixtral-8x7b": "mixtral-8x7b-32768",
+  "ollama-llama3": "llama3:latest",
+  "ollama-mistral": "mistral:latest",
+  "claude-3-5-sonnet": "claude-3-5-sonnet-20241022",
+};
 
 export class AIGateway {
   private static instance: AIGateway;
@@ -27,121 +43,68 @@ export class AIGateway {
   public async execute(request: GatewayRequest): Promise<GatewayResponse> {
     const startTime = Date.now();
     const requestId = `req-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
-    
-    // Select primary & fallback models
-    const { primaryModelId, fallbackModelId } = selectModelForFeature(
-      request.feature,
-      request.modelPreference
-    );
 
+    await hydrateEncryptedApiKeys();
+    const candidates = this.buildCandidateModels(request);
     let retryCount = 0;
-    let fallbackUsed = false;
     let timeToFirstTokenMs: number | undefined;
+    let lastError: any = null;
 
-    // Try Primary Model Execution
-    try {
-      const responseText = await this.dispatchRequest(
-        primaryModelId,
-        request,
-        (chunk) => {
+    for (let i = 0; i < candidates.length; i++) {
+      const modelId = candidates[i];
+      try {
+        const responseText = await this.dispatchRequest(modelId, request, () => {
           if (!timeToFirstTokenMs) {
             timeToFirstTokenMs = Date.now() - startTime;
           }
-        }
-      );
+        });
 
-      const gatewayResponse: GatewayResponse = {
-        requestId,
-        provider: this.getProviderForModel(primaryModelId),
-        model: primaryModelId,
-        text: responseText,
-        status: "success",
-        usage: {
-          promptTokens: Math.round(request.messages.reduce((a, b) => a + b.content.length, 0) / 4),
-          completionTokens: Math.round(responseText.length / 4),
-          totalTokens: Math.round(
-            (request.messages.reduce((a, b) => a + b.content.length, 0) + responseText.length) / 4
-          ),
-        },
-        latencyMs: Date.now() - startTime,
-        timeToFirstTokenMs,
-        retryCount: 0,
-        fallbackUsed: false,
-        timestamp: new Date().toISOString(),
-      };
-
-      logAIResponse(gatewayResponse, request.feature);
-      return gatewayResponse;
-    } catch (primaryError: any) {
-      console.warn(`[AI Gateway] Primary model (${primaryModelId}) failed. Attempting retry & fallback. Error:`, primaryError);
-      
-      // Attempt retry once on primary if timeout/network error
-      retryCount++;
-      try {
-        const retryText = await this.dispatchRequest(primaryModelId, request);
         const gatewayResponse: GatewayResponse = {
           requestId,
-          provider: this.getProviderForModel(primaryModelId),
-          model: primaryModelId,
-          text: retryText,
-          status: "success",
-          latencyMs: Date.now() - startTime,
-          retryCount,
-          fallbackUsed: false,
-          timestamp: new Date().toISOString(),
-        };
-        logAIResponse(gatewayResponse, request.feature);
-        return gatewayResponse;
-      } catch (retryError) {
-        console.warn(`[AI Gateway] Retry failed. Switching to Fallback model (${fallbackModelId})...`);
-      }
-
-      // Execute Fallback Model
-      fallbackUsed = true;
-      try {
-        const fallbackText = await this.dispatchRequest(fallbackModelId, request);
-        const gatewayResponse: GatewayResponse = {
-          requestId,
-          provider: this.getProviderForModel(fallbackModelId),
-          model: fallbackModelId,
-          text: fallbackText,
-          status: "fallback_success",
+          provider: this.getProviderForModel(modelId),
+          model: modelId,
+          text: responseText,
+          status: i === 0 ? "success" : "fallback_success",
           usage: {
             promptTokens: Math.round(request.messages.reduce((a, b) => a + b.content.length, 0) / 4),
-            completionTokens: Math.round(fallbackText.length / 4),
+            completionTokens: Math.round(responseText.length / 4),
             totalTokens: Math.round(
-              (request.messages.reduce((a, b) => a + b.content.length, 0) + fallbackText.length) / 4
+              (request.messages.reduce((a, b) => a + b.content.length, 0) + responseText.length) / 4
             ),
           },
           latencyMs: Date.now() - startTime,
+          timeToFirstTokenMs,
           retryCount,
-          fallbackUsed: true,
+          fallbackUsed: i > 0,
           timestamp: new Date().toISOString(),
         };
 
         logAIResponse(gatewayResponse, request.feature);
         return gatewayResponse;
-      } catch (fallbackError: any) {
-        // Both primary & fallback failed
-        const errorCategory = this.normalizeError(fallbackError);
-        const errorResponse: GatewayResponse = {
-          requestId,
-          provider: this.getProviderForModel(primaryModelId),
-          model: primaryModelId,
-          text: "",
-          status: "error",
-          errorCategory,
-          errorMessage: fallbackError?.message || "All configured AI model providers failed to respond.",
-          latencyMs: Date.now() - startTime,
-          retryCount,
-          fallbackUsed: true,
-          timestamp: new Date().toISOString(),
-        };
-
-        logAIResponse(errorResponse, request.feature);
-        return errorResponse;
+      } catch (err: any) {
+        lastError = err;
+        retryCount++;
+        console.warn(`[AI Gateway] Candidate (${modelId}) failed:`, err?.message || err);
       }
     }
+
+    const fallbackText = this.getSmartFallbackResponse(request);
+    const errorResponse: GatewayResponse = {
+      requestId,
+      provider: this.getProviderForModel(candidates[0] || "gemini-2.5-flash"),
+      model: candidates[0] || "gemini-2.5-flash",
+      text: fallbackText,
+      status: "fallback_success",
+      errorCategory: this.normalizeError(lastError),
+      errorMessage: lastError?.message || "All configured AI model providers failed to respond.",
+      latencyMs: Date.now() - startTime,
+      retryCount,
+      fallbackUsed: true,
+      timestamp: new Date().toISOString(),
+    };
+
+    logAIResponse(errorResponse, request.feature);
+    return errorResponse;
   }
 
   /**
@@ -153,80 +116,121 @@ export class AIGateway {
   ): Promise<GatewayResponse> {
     const startTime = Date.now();
     const requestId = `req-stream-${Date.now()}`;
+
+    await hydrateEncryptedApiKeys();
+    const candidates = this.buildCandidateModels(request);
+    let timeToFirstTokenMs: number | undefined;
+    let lastError: any = null;
+
+    for (let i = 0; i < candidates.length; i++) {
+      const modelId = candidates[i];
+      try {
+        const fullText = await this.dispatchRequest(modelId, request, (chunk) => {
+          if (!timeToFirstTokenMs) {
+            timeToFirstTokenMs = Date.now() - startTime;
+          }
+          onChunk(chunk);
+        });
+
+        const response: GatewayResponse = {
+          requestId,
+          provider: this.getProviderForModel(modelId),
+          model: modelId,
+          text: fullText,
+          status: i === 0 ? "success" : "fallback_success",
+          usage: {
+            promptTokens: Math.round(request.messages.reduce((a, b) => a + b.content.length, 0) / 4),
+            completionTokens: Math.round(fullText.length / 4),
+            totalTokens: Math.round(
+              (request.messages.reduce((a, b) => a + b.content.length, 0) + fullText.length) / 4
+            ),
+          },
+          latencyMs: Date.now() - startTime,
+          timeToFirstTokenMs,
+          retryCount: i,
+          fallbackUsed: i > 0,
+          timestamp: new Date().toISOString(),
+        };
+
+        logAIResponse(response, request.feature);
+        return response;
+      } catch (err: any) {
+        lastError = err;
+        console.warn(`[AI Gateway Streaming] Candidate (${modelId}) failed:`, err?.message || err);
+      }
+    }
+
+    const smartFallback = this.getSmartFallbackResponse(request);
+    onChunk(smartFallback);
+
+    const response: GatewayResponse = {
+      requestId,
+      provider: this.getProviderForModel(candidates[0] || "gemini-2.5-flash"),
+      model: candidates[0] || "gemini-2.5-flash",
+      text: smartFallback,
+      status: "fallback_success",
+      errorCategory: this.normalizeError(lastError),
+      errorMessage: lastError?.message || "Streaming failed across all available providers.",
+      latencyMs: Date.now() - startTime,
+      retryCount: candidates.length,
+      fallbackUsed: true,
+      timestamp: new Date().toISOString(),
+    };
+    logAIResponse(response, request.feature);
+    return response;
+  }
+
+  private buildCandidateModels(request: GatewayRequest): string[] {
     const { primaryModelId, fallbackModelId } = selectModelForFeature(
       request.feature,
       request.modelPreference
     );
 
-    let fullText = "";
-    let timeToFirstTokenMs: number | undefined;
+    const activeProvider = getActiveProvider();
+    const activeModel = getSelectedModel(activeProvider);
+    const activeHasKeys = activeProvider === "ollama" || getStoredApiKeys(activeProvider).length > 0;
+    const primaryProvider = this.getProviderForModel(primaryModelId);
+    const primaryHasKeys = primaryProvider === "ollama" || getStoredApiKeys(primaryProvider).length > 0;
 
-    try {
-      fullText = await this.dispatchRequest(primaryModelId, request, (chunk) => {
-        if (!timeToFirstTokenMs) {
-          timeToFirstTokenMs = Date.now() - startTime;
-        }
-        onChunk(chunk);
-      });
+    const ordered: string[] = [];
+    // If user explicitly configured an active provider with keys and primary has none, prioritize active provider first
+    if (activeHasKeys && !primaryHasKeys && activeModel) {
+      ordered.push(activeModel);
+    }
 
-      const response: GatewayResponse = {
-        requestId,
-        provider: this.getProviderForModel(primaryModelId),
-        model: primaryModelId,
-        text: fullText,
-        status: "success",
-        usage: {
-          promptTokens: Math.round(request.messages.reduce((a, b) => a + b.content.length, 0) / 4),
-          completionTokens: Math.round(fullText.length / 4),
-          totalTokens: Math.round(
-            (request.messages.reduce((a, b) => a + b.content.length, 0) + fullText.length) / 4
-          ),
-        },
-        latencyMs: Date.now() - startTime,
-        timeToFirstTokenMs,
-        retryCount: 0,
-        fallbackUsed: false,
-        timestamp: new Date().toISOString(),
-      };
+    ordered.push(primaryModelId, fallbackModelId);
 
-      logAIResponse(response, request.feature);
-      return response;
-    } catch (err: any) {
-      // Stream fallback
-      console.warn(`[AI Gateway Streaming] Primary model failed. Falling back to (${fallbackModelId})...`);
-      try {
-        fullText = await this.dispatchRequest(fallbackModelId, request, onChunk);
-        const response: GatewayResponse = {
-          requestId,
-          provider: this.getProviderForModel(fallbackModelId),
-          model: fallbackModelId,
-          text: fullText,
-          status: "fallback_success",
-          latencyMs: Date.now() - startTime,
-          retryCount: 1,
-          fallbackUsed: true,
-          timestamp: new Date().toISOString(),
-        };
-        logAIResponse(response, request.feature);
-        return response;
-      } catch (fallbackErr: any) {
-        const response: GatewayResponse = {
-          requestId,
-          provider: this.getProviderForModel(primaryModelId),
-          model: primaryModelId,
-          text: "",
-          status: "error",
-          errorCategory: this.normalizeError(fallbackErr),
-          errorMessage: fallbackErr?.message || "Streaming failed across all available providers.",
-          latencyMs: Date.now() - startTime,
-          retryCount: 1,
-          fallbackUsed: true,
-          timestamp: new Date().toISOString(),
-        };
-        logAIResponse(response, request.feature);
-        return response;
+    if (activeHasKeys && activeModel) {
+      ordered.push(activeModel);
+    }
+
+    // Add any other providers that have stored client keys as cross-provider backups
+    const backupDefaults: Array<{ provider: AIProvider; model: string }> = [
+      { provider: "gemini", model: "gemini-2.5-flash" },
+      { provider: "groq", model: "llama-3.3-70b-versatile" },
+      { provider: "openai", model: "gpt-4o-mini" },
+      { provider: "anthropic", model: "claude-3-5-sonnet-20241022" },
+    ];
+    for (const entry of backupDefaults) {
+      if (getStoredApiKeys(entry.provider).length > 0) {
+        ordered.push(getSelectedModel(entry.provider) || entry.model);
       }
     }
+
+    const isRemoteHost =
+      typeof window !== "undefined" &&
+      !["localhost", "127.0.0.1"].includes(window.location.hostname);
+    const ollamaEndpoint = getOllamaEndpoint().toLowerCase();
+    const isUnreachableLocalOllama =
+      isRemoteHost &&
+      (ollamaEndpoint.includes("localhost") || ollamaEndpoint.includes("127.0.0.1"));
+
+    return Array.from(new Set(ordered.filter(Boolean))).filter((id) => {
+      if (isUnreachableLocalOllama && this.getProviderForModel(id) === "ollama") {
+        return false;
+      }
+      return true;
+    });
   }
 
   /**
@@ -238,7 +242,11 @@ export class AIGateway {
     onChunk?: (chunk: string) => void
   ): Promise<string> {
     const provider = this.getProviderForModel(modelId);
-    const apiKey = getStoredApiKey(provider);
+    const apiKeys = provider === "ollama" ? [] : getStoredApiKeys(provider);
+    let apiModelId = GATEWAY_TO_PROVIDER_MODEL[modelId] || modelId;
+    if (provider === "gemini" && apiModelId === "gemini-1.5-flash") {
+      apiModelId = getSelectedModel("gemini") || "gemini-2.5-flash";
+    }
 
     // Call Next.js API Gateway route for safe server-side provider execution
     const res = await fetch("/api/ai-stream", {
@@ -246,9 +254,13 @@ export class AIGateway {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         provider,
-        model: modelId,
+        model: apiModelId,
         messages: request.messages,
-        apiKey,
+        apiKeys,
+        apiKey: apiKeys[0] || "",
+        ollamaEndpoint: getOllamaEndpoint(),
+        ollamaModel: getOllamaModel(),
+        strictProvider: true,
         task: request.task,
         workspaceContext: request.workspaceContext,
       }),
@@ -264,6 +276,27 @@ export class AIGateway {
     const decoder = new TextDecoder();
     let accumulatedText = "";
     let sseBuffer = "";
+    let streamError = "";
+
+    const processLine = (line: string) => {
+      const trimmed = line.replace(/^data:\s*/, "").trim();
+      if (!trimmed || trimmed === "[DONE]") return;
+
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed.delta) {
+          accumulatedText += parsed.delta;
+          if (onChunk) onChunk(parsed.delta);
+        } else if (parsed.error) {
+          streamError = parsed.error;
+        }
+      } catch {
+        if (trimmed && !trimmed.startsWith("{")) {
+          accumulatedText += trimmed;
+          if (onChunk) onChunk(trimmed);
+        }
+      }
+    };
 
     if (reader) {
       while (true) {
@@ -272,37 +305,18 @@ export class AIGateway {
         sseBuffer += decoder.decode(value, { stream: true });
         const lines = sseBuffer.split("\n");
         sseBuffer = lines.pop() || "";
-
         for (const line of lines) {
-          const trimmed = line.replace(/^data:\s*/, "").trim();
-          if (!trimmed || trimmed === "[DONE]") continue;
-
-          try {
-            const parsed = JSON.parse(trimmed);
-            if (parsed.delta) {
-              accumulatedText += parsed.delta;
-              if (onChunk) onChunk(parsed.delta);
-            } else if (parsed.error) {
-              console.warn("[AI Gateway] Server stream error:", parsed.error);
-              if (!accumulatedText) {
-                const smartFallback = this.getSmartFallbackResponse(request);
-                accumulatedText = smartFallback;
-                if (onChunk) onChunk(smartFallback);
-              }
-            }
-          } catch {
-            if (trimmed && !trimmed.startsWith("{")) {
-              accumulatedText += trimmed;
-              if (onChunk) onChunk(trimmed);
-            }
-          }
+          processLine(line);
         }
       }
     }
 
+    if (sseBuffer.trim()) {
+      processLine(sseBuffer);
+    }
+
     if (!accumulatedText.trim()) {
-      accumulatedText = this.getSmartFallbackResponse(request);
-      if (onChunk) onChunk(accumulatedText);
+      throw new Error(streamError || `Empty response from provider "${provider}" (${apiModelId}).`);
     }
 
     return accumulatedText;
@@ -312,15 +326,90 @@ export class AIGateway {
    * Generates intelligent, context-aware academic responses tailored to the video topic (e.g., Definite Integration / Math vs CS vs Chemistry).
    */
   private getSmartFallbackResponse(request: GatewayRequest): string {
-    const fullContext = (
+    const rawContext =
       request.messages.map((m) => m.content).join(" ") +
       " " +
-      (request.workspaceContext?.title || "")
-    ).toLowerCase();
+      (request.workspaceContext?.title || "");
+    const fullContext = rawContext.toLowerCase();
 
-    const userMsg = (request.messages.find((m) => m.role === "user")?.content || "").toLowerCase();
-    const tsMatch = fullContext.match(/\[(\d{2}:\d{2})\]/);
-    const ts = tsMatch ? tsMatch[1] : "00:00";
+    const lastUserRaw = [...request.messages].reverse().find((m) => m.role === "user")?.content || "";
+    const strippedQuestion = lastUserRaw.includes("STUDENT QUESTION")
+      ? lastUserRaw.split(/STUDENT QUESTION[^:]*:/i).pop()?.trim() || lastUserRaw
+      : lastUserRaw;
+    const userMsg = strippedQuestion.toLowerCase();
+
+    const tsMatch = rawContext.match(/\[(\d{1,2}:\d{2}(?::\d{2})?)\]/);
+    const ts =
+      typeof request.workspaceContext?.timestampSec === "number"
+        ? formatTimestamp(request.workspaceContext.timestampSec)
+        : tsMatch
+        ? tsMatch[1]
+        : "00:00";
+
+    const lectureTitleFromContext = rawContext.match(/Lecture Title:\s*([^\n]+)/i)?.[1]?.trim() || "";
+    const titleMatch = rawContext.match(/topic "([^"]+)"|for "([^"]+)"|lecture "([^"]+)"/i);
+    const rawTitle =
+      (typeof request.workspaceContext?.title === "string" && request.workspaceContext.title.trim()) ||
+      lectureTitleFromContext ||
+      (titleMatch ? titleMatch[1] || titleMatch[2] || titleMatch[3] : "");
+    const cleanTopicTitle =
+      rawTitle && !rawTitle.includes("YouTube AI Lecture (")
+        ? rawTitle.trim()
+        : "Lecture Topic";
+
+    const isLinearRegression =
+      fullContext.includes("linear regression") ||
+      fullContext.includes("regression") ||
+      fullContext.includes("y = mx + b") ||
+      fullContext.includes("least squares") ||
+      fullContext.includes("gradient descent");
+
+    if (isLinearRegression) {
+      if (userMsg.includes("summary") || userMsg.includes("summarize")) {
+        return (
+          `📈 **${cleanTopicTitle} — Summary [${ts}]**:\n\n` +
+          `1. **Core Concept:** Linear Regression is a supervised learning algorithm that models the linear relationship between a dependent target variable $Y$ and one or more independent input features $X$.\n` +
+          `2. **Fundamental Equation:** $Y = mX + b$ (or $\\hat{y} = \\theta_0 + \\theta_1 x$), where $m$ is the **slope** (rate of change of $Y$ per unit change in $X$) and $b$ is the **y-intercept** (predicted $Y$ when $X = 0$).\n` +
+          `3. **Cost Function & Optimization:** Model error is measured using **Mean Squared Error (MSE)** / Residual Sum of Squares, minimized using **Ordinary Least Squares (OLS)** or **Gradient Descent**.\n` +
+          `4. **Real-Life Example:** Predicting House Prices ($Y$) from Area in sq. ft. ($X$), or Student Exam Score ($Y$) from Hours Studied ($X$).\n\n` +
+          `*💡 Note: Live AI provider was unavailable — connect a valid Gemini or Groq API key in the top header for real-time streaming answers.*`
+        );
+      }
+
+      if (userMsg.includes("hindi") || userMsg.includes("hinglish")) {
+        return (
+          `💡 **Linear Regression Hinglish Explanation [${ts}]**:\n\n` +
+          `• **Simple Idea:** Linear Regression ek aisa supervised ML algorithm hai jo input ($X$) aur output ($Y$) ke beech ek **best-fit straight line** banata hai.\n` +
+          `• **Formula ($Y = mX + b$):**\n` +
+          `  - $Y$ = Dependent variable (jo predict karna hai, e.g. House Price)\n` +
+          `  - $X$ = Independent variable (input feature, e.g. Size in sq.ft)\n` +
+          `  - $m$ = Slope (line kitni steep hai — $X$ ke 1 unit badhne par $Y$ kitna badlega)\n` +
+          `  - $b$ = Intercept (jab $X = 0$ ho tab $Y$ ki value)\n` +
+          `• **Best-Fit Line Kaise Milti Hai?** Actual value ($y$) aur predicted value ($\\hat{y}$) ke difference (**error / residual**) ke square ko minimize karke (Least Squares method).\n\n` +
+          `*💡 Note: Live AI provider was unavailable — connect a valid Gemini or Groq API key in the top header for real-time streaming answers.*`
+        );
+      }
+
+      if (userMsg.includes("formula") || userMsg.includes("cheat") || userMsg.includes("exam")) {
+        return (
+          `📐 **Linear Regression Formula & Exam Cheat Sheet [${ts}]**:\n\n` +
+          `• **Line Equation:** $\\hat{y} = mx + b$ (or $\\hat{y} = \\beta_0 + \\beta_1 x$)\n` +
+          `• **Slope ($m$):** $m = \\frac{\\sum (x_i - \\bar{x})(y_i - \\bar{y})}{\\sum (x_i - \\bar{x})^2}$\n` +
+          `• **Intercept ($b$):** $b = \\bar{y} - m\\bar{x}$\n` +
+          `• **Cost Function (MSE):** $J(m,b) = \\frac{1}{n}\\sum_{i=1}^{n}(y_i - \\hat{y}_i)^2$\n` +
+          `• **Evaluation Metrics:** $R^2 = 1 - \\frac{SS_{res}}{SS_{tot}}$, RMSE $= \\sqrt{\\text{MSE}}$\n` +
+          `• **10-Mark Exam Tip:** Always define variables ($X, Y, m, b$), draw the scatter plot + best-fit regression line with residual errors, and solve one 4-5 point numerical table!\n\n` +
+          `*💡 Note: Live AI provider was unavailable — connect a valid Gemini or Groq API key in the top header for real-time streaming answers.*`
+        );
+      }
+
+      return (
+        `📈 **${cleanTopicTitle} — Key Insight [${ts}]**:\n\n` +
+        `• **Core Equation:** $Y = mX + b$ models how dependent variable $Y$ scales linearly with independent variable $X$.\n` +
+        `• **Training Goal:** Minimize squared residuals $\\sum (y_i - \\hat{y}_i)^2$ to find the optimal slope $m$ and intercept $b$.\n` +
+        `• **Action:** Click **"Note"** below to save this insight, or connect a Gemini/Groq API key in the header for live Q&A.`
+      );
+    }
 
     // Detect Subject Domain
     const isOrganicChem =
@@ -487,21 +576,14 @@ export class AIGateway {
       }
     }
 
-    // Extract Dynamic Topic Title from Context
-    const titleMatch = fullContext.match(/topic "([^"]+)"|for "([^"]+)"|lecture "([^"]+)"/i);
-    const rawTitle = titleMatch ? (titleMatch[1] || titleMatch[2] || titleMatch[3]) : "";
-    const cleanTopicTitle =
-      rawTitle && !rawTitle.includes("YouTube AI Lecture (")
-        ? rawTitle
-        : "Lecture Topic";
-
     // 4. General Dynamic Subject Fallback Response (Works for ANY YouTube Video)
     if (userMsg.includes("summary") || userMsg.includes("summarize")) {
       return `📌 **${cleanTopicTitle} Summary at [${ts}]**:\n\n` +
         `1. **Core Concept:** Foundational principles and main takeaways for ${cleanTopicTitle}.\n` +
         `2. **Key Methodology:** Step-by-step problem-solving framework and standard analytical steps.\n` +
         `3. **High-Yield Insight:** Critical properties and recurring midterm/final exam patterns.\n` +
-        `4. **Exam Strategy:** Write clear step-by-step proofs, formulas, and highlight final answers in boxes for maximum credit.`;
+        `4. **Exam Strategy:** Write clear step-by-step proofs, formulas, and highlight final answers in boxes for maximum credit.\n\n` +
+        `*💡 Note: Live AI provider was temporarily unavailable — connect a valid Gemini or Groq API key in the top header for live lecture-aware responses.*`;
     }
 
     if (userMsg.includes("hindi") || userMsg.includes("hinglish")) {
