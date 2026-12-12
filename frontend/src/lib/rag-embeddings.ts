@@ -9,8 +9,11 @@ export function isUsableApiKey(key?: string | null): key is string {
   const lower = trimmed.toLowerCase();
   return (
     !lower.includes('placeholder') &&
-    !lower.includes('your-') &&
-    !lower.includes('your_') &&
+    !lower.startsWith('your-') &&
+    !lower.startsWith('your_') &&
+    !lower.includes('your-api') &&
+    !lower.includes('your_api') &&
+    !lower.includes('insert-') &&
     trimmed.length > 10
   );
 }

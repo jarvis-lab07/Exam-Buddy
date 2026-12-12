@@ -26,6 +26,7 @@ import {
   saveApiKey,
   getStoredApiKeys,
   saveApiKeys,
+  hydrateEncryptedApiKeys,
   validateApiKey,
   getActiveProvider,
   setActiveProvider,
@@ -104,15 +105,17 @@ export function ApiKeyModal({ isOpen, onClose, onKeysUpdated, initialProvider }:
 
   useEffect(() => {
     if (!isOpen) return;
-    const active = getActiveProvider();
-    setActiveProviderState(active);
-    const target = initialProvider || active;
-    setSelectedProvider(target);
-    loadProviderKey(target);
-    updateKeysStatus();
+    void hydrateEncryptedApiKeys().then(() => {
+      const active = getActiveProvider();
+      setActiveProviderState(active);
+      const target = initialProvider || active;
+      setSelectedProvider(target);
+      loadProviderKey(target);
+      updateKeysStatus();
 
-    setOllamaEndpointState(getOllamaEndpoint());
-    setOllamaModelState(getOllamaModel());
+      setOllamaEndpointState(getOllamaEndpoint());
+      setOllamaModelState(getOllamaModel());
+    });
   }, [isOpen, initialProvider, loadProviderKey, updateKeysStatus]);
 
   const handleAddKey = () => {
@@ -305,7 +308,7 @@ export function ApiKeyModal({ isOpen, onClose, onKeysUpdated, initialProvider }:
         </div>
 
         {/* Provider Tabs */}
-        <div className="grid grid-cols-4 gap-1.5 p-1.5 rounded-2xl bg-white/[0.03] border border-white/[0.06]">
+        <div className="grid grid-cols-5 gap-1.5 p-1.5 rounded-2xl bg-white/[0.03] border border-white/[0.06]">
           {(Object.keys(AI_PROVIDERS) as AIProvider[]).map((prov) => {
             const meta = AI_PROVIDERS[prov];
             const isSelected = selectedProvider === prov;
@@ -324,6 +327,7 @@ export function ApiKeyModal({ isOpen, onClose, onKeysUpdated, initialProvider }:
                   {prov === "ollama" && <HardDrive className="w-3.5 h-3.5 text-cyan-400" />}
                   {prov === "groq" && <Zap className="w-3.5 h-3.5 text-indigo-400" />}
                   {prov === "openai" && <Cpu className="w-3.5 h-3.5 text-emerald-400" />}
+                  {prov === "anthropic" && <Sparkles className="w-3.5 h-3.5 text-purple-400" />}
                   <span className="truncate">{meta.name.split(" ")[0]}</span>
                 </div>
                 <div className="flex items-center gap-1">

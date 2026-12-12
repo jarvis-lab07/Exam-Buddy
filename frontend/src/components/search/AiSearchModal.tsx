@@ -21,6 +21,8 @@ import {
   executeAISearch,
   getActiveProvider,
   getStoredApiKey,
+  hydrateEncryptedApiKeys,
+  AI_KEYS_UPDATED_EVENT,
   AI_PROVIDERS,
   type AISearchResult,
 } from "@/lib/ai-service";
@@ -62,17 +64,21 @@ export function AiSearchModal({
 
   // Sync state when modal opens
   useEffect(() => {
-    if (isOpen) {
-      setSubjects(getUserSubjects());
+    if (!isOpen) return;
+    const syncStatus = () => {
       const provider = getActiveProvider();
       setActiveProvider(provider);
       const key = getStoredApiKey(provider);
       setHasApiKey(Boolean(key));
-      if (initialQuery) {
-        setQuery(initialQuery);
-      }
-      setTimeout(() => inputRef.current?.focus(), 80);
+    };
+    setSubjects(getUserSubjects());
+    void hydrateEncryptedApiKeys().then(syncStatus);
+    if (initialQuery) {
+      setQuery(initialQuery);
     }
+    setTimeout(() => inputRef.current?.focus(), 80);
+    window.addEventListener(AI_KEYS_UPDATED_EVENT, syncStatus);
+    return () => window.removeEventListener(AI_KEYS_UPDATED_EVENT, syncStatus);
   }, [isOpen, initialQuery]);
 
   const handleSearch = async (searchQuery?: string) => {
