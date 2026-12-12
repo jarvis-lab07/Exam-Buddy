@@ -40,7 +40,7 @@ import { AmbientPlayer } from "@/components/focus/AmbientPlayer";
 import { usePomodoro } from "@/contexts/PomodoroContext";
 import { isDriveConnectedInStorage, getDriveStorageQuota } from "@/lib/google-drive-service";
 import { getAIAnalyticsSummary } from "@/lib/ai-gateway/logger";
-import { getActiveProvider, getSelectedModel } from "@/lib/ai-service";
+import { getActiveProvider, getSelectedModel, AI_KEYS_UPDATED_EVENT } from "@/lib/ai-service";
 import { getUserSubjects } from "@/lib/subject-service";
 import { getScopedKey, readScopedJson } from "@/lib/user-storage";
 import { purgeCorruptedFlashcards } from "@/lib/mock-interview-service";
@@ -332,22 +332,25 @@ export function Sidebar({
       console.error(e);
     }
 
-    // 4. Real Active AI Model from AI Service
-    try {
-      const provider = getActiveProvider();
-      const model = getSelectedModel(provider);
-      const providerNames: Record<string, string> = {
-        gemini: "Gemini 2.5 Flash",
-        groq: "Llama 3.3 70B",
-        ollama: "Ollama Local",
-        openai: "GPT-4o",
-        anthropic: "Claude 3.7",
-      };
-      const name = providerNames[provider] || model || "Gemini 2.5 Flash";
-      setActiveModelName(`${name} (Active)`);
-    } catch (e) {
-      setActiveModelName("Gemini 2.5 Flash (Active)");
-    }
+    const syncActiveModel = () => {
+      try {
+        const provider = getActiveProvider();
+        const model = getSelectedModel(provider);
+        const providerNames: Record<string, string> = {
+          gemini: "Gemini 2.5 Flash",
+          groq: "Llama 3.3 70B",
+          ollama: "Ollama Local",
+          openai: "GPT-4o",
+          anthropic: "Claude 3.7",
+        };
+        const name = providerNames[provider] || model || "Gemini 2.5 Flash";
+        setActiveModelName(`${name} (Active)`);
+      } catch (e) {
+        setActiveModelName("Gemini 2.5 Flash (Active)");
+      }
+    };
+    syncActiveModel();
+    window.addEventListener(AI_KEYS_UPDATED_EVENT, syncActiveModel);
 
     return () => {
       window.removeEventListener("exambuddy-profile-updated", syncProfile);
@@ -355,6 +358,7 @@ export function Sidebar({
       window.removeEventListener("exam_buddy_tasks_updated", syncCounts);
       window.removeEventListener("exam_buddy_flashcards_updated", syncCounts);
       window.removeEventListener("exam_buddy_documents_updated", syncRealStorage);
+      window.removeEventListener(AI_KEYS_UPDATED_EVENT, syncActiveModel);
     };
   }, [user]);
 

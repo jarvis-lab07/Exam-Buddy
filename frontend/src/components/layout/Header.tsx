@@ -24,7 +24,14 @@ import { ProfileEditModal } from "@/components/profile/ProfileEditModal";
 import { CalendarCheck, User } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTheme } from "@/contexts/ThemeContext";
-import { getActiveProvider, getStoredApiKey, AI_PROVIDERS, type AIProvider } from "@/lib/ai-service";
+import {
+  getActiveProvider,
+  getStoredApiKey,
+  hydrateEncryptedApiKeys,
+  AI_KEYS_UPDATED_EVENT,
+  AI_PROVIDERS,
+  type AIProvider,
+} from "@/lib/ai-service";
 import { cn } from "@/lib/utils";
 
 interface HeaderProps {
@@ -54,7 +61,11 @@ export function Header({ onToggleSidebar, onToggleFocusDock, focusDockExpanded }
   };
 
   useEffect(() => {
-    refreshKeyStatus();
+    void hydrateEncryptedApiKeys().then(() => {
+      refreshKeyStatus();
+    });
+    window.addEventListener(AI_KEYS_UPDATED_EVENT, refreshKeyStatus);
+    return () => window.removeEventListener(AI_KEYS_UPDATED_EVENT, refreshKeyStatus);
   }, []);
 
   useEffect(() => {

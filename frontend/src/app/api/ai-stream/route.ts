@@ -13,28 +13,39 @@ import { isUsableApiKey } from "@/lib/rag-embeddings";
 
 export const runtime = "edge";
 
+type ProviderId = "gemini" | "groq" | "openai" | "ollama" | "anthropic";
+
 interface ChatMessage {
   role: "system" | "user" | "assistant";
   content: string;
+}
+
+interface FallbackProviderEntry {
+  provider: ProviderId;
+  model?: string;
+  apiKeys?: string[];
+}
+
+interface StreamAttemptResult {
+  ok: boolean;
+  error?: string;
+  model?: string;
 }
 
 function getLatestUserMessage(messages: ChatMessage[]): string {
   return [...messages].reverse().find((m) => m.role === "user")?.content || "";
 }
 
-interface RequestBody {
-  provider: "gemini" | "groq" | "openai" | "ollama" | "anthropic";
-  apiKeys: string[];
-  model: string;
-  messages: ChatMessage[];
-  ollamaEndpoint?: string;
-  ollamaModel?: string;
-}
-
 const encoder = new TextEncoder();
 
 function sseChunk(text: string): Uint8Array {
   return encoder.encode(`data: ${JSON.stringify({ delta: text })}\n\n`);
+}
+
+function sseMeta(provider: ProviderId, model: string, fallbackFrom?: ProviderId): Uint8Array {
+  return encoder.encode(
+    `data: ${JSON.stringify({ meta: { provider, model, ...(fallbackFrom ? { fallbackFrom } : {}) } })}\n\n`
+  );
 }
 
 function sseDone(): Uint8Array {
@@ -52,41 +63,121 @@ const GEMINI_SAFETY_SETTINGS = [
   { category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold: "BLOCK_NONE" },
 ];
 
-async function streamGroq(
+function isDeadKeyError(status: number, msg: string): boolean {
+  if (status === 401 || status === 403) return true;
+  const lower = msg.toLowerCase();
+  return (
+    lower.includes("insufficient_quota") ||
+    lower.includes("exceeded your current quota") ||
+    lower.includes("billing") ||
+    lower.includes("invalid api key") ||
+    lower.includes("incorrect api key") ||
+    lower.includes("api_key_invalid")
+  );
+}
+
+function getServerEnvKeys(provider: ProviderId): string[] {
+  const candidates: Array<string | undefined> = [];
+  if (provider === "gemini") {
+    candidates.push(process.env.GEMINI_API_KEY, process.env.NEXT_PUBLIC_GEMINI_API_KEY);
+  } else if (provider === "groq") {
+    candidates.push(process.env.GROQ_API_KEY, process.env.NEXT_PUBLIC_GROQ_API_KEY);
+  } else if (provider === "openai") {
+    candidates.push(process.env.OPENAI_API_KEY, process.env.NEXT_PUBLIC_OPENAI_API_KEY);
+  } else if (provider === "anthropic") {
+    candidates.push(process.env.ANTHROPIC_API_KEY);
+  }
+  return candidates.filter((k): k is string => isUsableApiKey(k)).map((k) => k.trim());
+}
+
+function buildOpenAICompatiblePayload(
+  provider: "groq" | "openai",
+  targetModel: string,
+  messages: ChatMessage[]
+) {
+  const isReasoning =
+    provider === "openai" && /^(o1|o3|o4|gpt-5)/i.test(targetModel.trim());
+
+  if (!isReasoning) {
+    return {
+      model: targetModel,
+      messages,
+      temperature: 0.6,
+      max_tokens: 2048,
+      stream: true,
+    };
+  }
+
+  // OpenAI reasoning models (o1-mini, o1-preview, o3, etc.) reject temperature != 1 and max_tokens
+  const isLegacyO1 = /^o1-(mini|preview)/i.test(targetModel.trim());
+  const normalizedMessages = isLegacyO1
+    ? messages.map((m) =>
+        m.role === "system"
+          ? { role: "user" as const, content: `[System Instructions]: ${m.content}` }
+          : m
+      )
+    : messages;
+
+  return {
+    model: targetModel,
+    messages: normalizedMessages,
+    max_completion_tokens: 2048,
+    stream: true,
+  };
+}
+
+async function streamOpenAICompatible(
+  provider: "groq" | "openai",
+  endpoint: string,
   apiKeys: string[],
   model: string,
+  fallbacks: readonly string[],
   messages: ChatMessage[],
   controller: ReadableStreamDefaultController<Uint8Array>
-): Promise<boolean> {
+): Promise<StreamAttemptResult> {
+  if (apiKeys.length === 0) {
+    return { ok: false, error: `No ${provider} API key configured.` };
+  }
+
   const errors: string[] = [];
-  const modelsToTry = buildModelsToTry(model, GROQ_FALLBACK_MODELS);
+  const modelsToTry = buildModelsToTry(model, fallbacks);
+  const invalidKeys = new Set<string>();
 
   for (const targetModel of modelsToTry) {
+    if (invalidKeys.size >= apiKeys.length) break;
+
     for (const key of apiKeys) {
+      if (invalidKeys.has(key)) continue;
+
       try {
-        const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        const res = await fetch(endpoint, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${key.trim()}`,
           },
           signal: AbortSignal.timeout(12000),
-          body: JSON.stringify({ model: targetModel, messages, temperature: 0.6, max_tokens: 2048, stream: true }),
+          body: JSON.stringify(buildOpenAICompatiblePayload(provider, targetModel, messages)),
         });
 
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
           const msg = err?.error?.message || `HTTP ${res.status}`;
+          if (isDeadKeyError(res.status, msg)) {
+            invalidKeys.add(key);
+            errors.push(`${provider.toUpperCase()} (${targetModel}): ${msg}`);
+            continue;
+          }
           if (isModelUnavailableStatus(res.status, msg)) {
-            console.warn(`[Groq] Model ${targetModel} unavailable (${res.status}): ${msg}`);
+            console.warn(`[${provider}] Model ${targetModel} unavailable (${res.status}): ${msg}`);
             errors.push(`Model ${targetModel}: ${msg}`);
             break;
           }
-          if (res.status === 429 || res.status === 401 || res.status === 403) {
+          if (res.status === 429) {
             errors.push(`Key ...${key.slice(-4)}: ${msg}`);
             continue;
           }
-          errors.push(`Model ${targetModel}: ${msg}`);
+          errors.push(`${provider.toUpperCase()} (${targetModel}): ${msg}`);
           break;
         }
 
@@ -95,6 +186,19 @@ async function streamGroq(
         let buf = "";
         let deltasEnqueued = 0;
 
+        const processLine = (line: string) => {
+          const trimmed = line.replace(/^data:\s*/, "").trim();
+          if (!trimmed || trimmed === "[DONE]") return;
+          try {
+            const json = JSON.parse(trimmed);
+            const delta = json?.choices?.[0]?.delta?.content;
+            if (delta) {
+              controller.enqueue(sseChunk(delta));
+              deltasEnqueued++;
+            }
+          } catch {}
+        };
+
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
@@ -102,27 +206,25 @@ async function streamGroq(
           const lines = buf.split("\n");
           buf = lines.pop() || "";
           for (const line of lines) {
-            const trimmed = line.replace(/^data:\s*/, "").trim();
-            if (!trimmed || trimmed === "[DONE]") continue;
-            try {
-              const json = JSON.parse(trimmed);
-              const delta = json?.choices?.[0]?.delta?.content;
-              if (delta) {
-                controller.enqueue(sseChunk(delta));
-                deltasEnqueued++;
-              }
-            } catch {}
+            processLine(line);
           }
         }
 
-        if (deltasEnqueued > 0) return true;
+        if (buf.trim()) {
+          processLine(buf);
+        }
+
+        if (deltasEnqueued > 0) {
+          return { ok: true, model: targetModel };
+        }
+        errors.push(`${provider.toUpperCase()} (${targetModel}): Empty stream response`);
       } catch (err: unknown) {
         errors.push(err instanceof Error ? err.message : "Unknown error");
       }
     }
   }
 
-  return false;
+  return { ok: false, error: errors[0] || `${provider} request failed` };
 }
 
 async function streamGemini(
@@ -130,8 +232,10 @@ async function streamGemini(
   model: string,
   messages: ChatMessage[],
   controller: ReadableStreamDefaultController<Uint8Array>
-): Promise<boolean> {
-  if (apiKeys.length === 0) return false;
+): Promise<StreamAttemptResult> {
+  if (apiKeys.length === 0) {
+    return { ok: false, error: "No Gemini API key configured." };
+  }
 
   const errors: string[] = [];
   const systemMsg = messages.find((m) => m.role === "system");
@@ -180,6 +284,8 @@ async function streamGemini(
   const invalidKeys = new Set<string>();
 
   for (const targetModel of modelsToTry) {
+    if (invalidKeys.size >= apiKeys.length) break;
+
     for (const key of apiKeys) {
       if (invalidKeys.has(key)) continue;
       for (const apiVer of ["v1beta", "v1"]) {
@@ -222,16 +328,16 @@ async function streamGemini(
               errors.push(`Model ${targetModel} (${apiVer}): ${msg}`);
               continue;
             }
-            if (res.status === 401 || res.status === 403 || msg.toLowerCase().includes("api key")) {
+            if (isDeadKeyError(res.status, msg) || msg.toLowerCase().includes("api key")) {
               invalidKeys.add(key);
-              errors.push(`Key ...${key.slice(-4)}: ${msg}`);
+              errors.push(`Gemini: ${msg}`);
               break;
             }
             if (res.status === 429) {
-              errors.push(`Key ...${key.slice(-4)}: ${msg}`);
+              errors.push(`Gemini (${targetModel}): ${msg}`);
               break;
             }
-            errors.push(`Model ${targetModel} (${apiVer}): ${msg}`);
+            errors.push(`Gemini (${targetModel} ${apiVer}): ${msg}`);
             continue;
           }
 
@@ -240,6 +346,23 @@ async function streamGemini(
           let buf = "";
           let deltasEnqueued = 0;
 
+          const processLine = (line: string) => {
+            const trimmed = line.replace(/^data:\s*/, "").trim();
+            if (!trimmed || trimmed === "[DONE]") return;
+            try {
+              const json = JSON.parse(trimmed);
+              const parts = json?.candidates?.[0]?.content?.parts;
+              if (Array.isArray(parts)) {
+                for (const part of parts) {
+                  if (part?.text) {
+                    controller.enqueue(sseChunk(part.text));
+                    deltasEnqueued++;
+                  }
+                }
+              }
+            } catch {}
+          };
+
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;
@@ -247,45 +370,17 @@ async function streamGemini(
             const lines = buf.split("\n");
             buf = lines.pop() || "";
             for (const line of lines) {
-              const trimmed = line.replace(/^data:\s*/, "").trim();
-              if (!trimmed || trimmed === "[DONE]") continue;
-              try {
-                const json = JSON.parse(trimmed);
-                const parts = json?.candidates?.[0]?.content?.parts;
-                if (Array.isArray(parts)) {
-                  for (const part of parts) {
-                    if (part?.text) {
-                      controller.enqueue(sseChunk(part.text));
-                      deltasEnqueued++;
-                    }
-                  }
-                }
-              } catch {}
+              processLine(line);
             }
           }
 
-          // Flush any final line in the buffer
           if (buf.trim()) {
-            const trimmed = buf.replace(/^data:\s*/, "").trim();
-            if (trimmed && trimmed !== "[DONE]") {
-              try {
-                const json = JSON.parse(trimmed);
-                const parts = json?.candidates?.[0]?.content?.parts;
-                if (Array.isArray(parts)) {
-                  for (const part of parts) {
-                    if (part?.text) {
-                      controller.enqueue(sseChunk(part.text));
-                      deltasEnqueued++;
-                    }
-                  }
-                }
-              } catch {}
-            }
+            processLine(buf);
           }
 
           // If stream yielded output, success!
           if (deltasEnqueued > 0) {
-            return true;
+            return { ok: true, model: targetModel };
           }
 
           // Defensive fallback: If stream returned 200 OK but produced 0 text tokens
@@ -307,7 +402,7 @@ async function streamGemini(
               : "";
             if (fullText) {
               controller.enqueue(sseChunk(fullText));
-              return true;
+              return { ok: true, model: targetModel };
             }
           }
         } catch (err: unknown) {
@@ -317,86 +412,7 @@ async function streamGemini(
     }
   }
 
-  return false;
-}
-
-async function streamOpenAI(
-  apiKeys: string[],
-  model: string,
-  messages: ChatMessage[],
-  controller: ReadableStreamDefaultController<Uint8Array>
-): Promise<boolean> {
-  const errors: string[] = [];
-  const modelsToTry = buildModelsToTry(model || "gpt-4o-mini", OPENAI_FALLBACK_MODELS);
-
-  for (const targetModel of modelsToTry) {
-    for (const key of apiKeys) {
-      try {
-        const res = await fetch("https://api.openai.com/v1/chat/completions", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${key.trim()}`,
-          },
-          signal: AbortSignal.timeout(12000),
-          body: JSON.stringify({
-            model: targetModel,
-            messages,
-            temperature: 0.6,
-            max_tokens: 2048,
-            stream: true,
-          }),
-        });
-
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          const msg = err?.error?.message || `HTTP ${res.status}`;
-          if (isModelUnavailableStatus(res.status, msg)) {
-            console.warn(`[OpenAI] Model ${targetModel} unavailable (${res.status}): ${msg}`);
-            errors.push(`Model ${targetModel}: ${msg}`);
-            break;
-          }
-          if (res.status === 429 || res.status === 401 || res.status === 403) {
-            errors.push(`Key ...${key.slice(-4)}: ${msg}`);
-            continue;
-          }
-          errors.push(`Model ${targetModel}: ${msg}`);
-          break;
-        }
-
-        const reader = res.body!.getReader();
-        const decoder = new TextDecoder();
-        let buf = "";
-        let deltasEnqueued = 0;
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buf += decoder.decode(value, { stream: true });
-          const lines = buf.split("\n");
-          buf = lines.pop() || "";
-          for (const line of lines) {
-            const trimmed = line.replace(/^data:\s*/, "").trim();
-            if (!trimmed || trimmed === "[DONE]") continue;
-            try {
-              const json = JSON.parse(trimmed);
-              const delta = json?.choices?.[0]?.delta?.content;
-              if (delta) {
-                controller.enqueue(sseChunk(delta));
-                deltasEnqueued++;
-              }
-            } catch {}
-          }
-        }
-
-        if (deltasEnqueued > 0) return true;
-      } catch (err: unknown) {
-        errors.push(err instanceof Error ? err.message : "Unknown error");
-      }
-    }
-  }
-
-  return false;
+  return { ok: false, error: errors[0] || "Gemini request failed" };
 }
 
 async function streamAnthropic(
@@ -404,7 +420,11 @@ async function streamAnthropic(
   model: string,
   messages: ChatMessage[],
   controller: ReadableStreamDefaultController<Uint8Array>
-): Promise<boolean> {
+): Promise<StreamAttemptResult> {
+  if (apiKeys.length === 0) {
+    return { ok: false, error: "No Anthropic API key configured." };
+  }
+
   const errors: string[] = [];
   const systemMsg = messages.find((m) => m.role === "system");
   const chatMsgs = messages.filter((m) => m.role !== "system");
@@ -441,6 +461,18 @@ async function streamAnthropic(
       let buf = "";
       let deltasEnqueued = 0;
 
+      const processLine = (line: string) => {
+        const trimmed = line.replace(/^data:\s*/, "").trim();
+        if (!trimmed) return;
+        try {
+          const json = JSON.parse(trimmed);
+          if (json.type === "content_block_delta" && json.delta?.text) {
+            controller.enqueue(sseChunk(json.delta.text));
+            deltasEnqueued++;
+          }
+        } catch {}
+      };
+
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -448,25 +480,21 @@ async function streamAnthropic(
         const lines = buf.split("\n");
         buf = lines.pop() || "";
         for (const line of lines) {
-          const trimmed = line.replace(/^data:\s*/, "").trim();
-          if (!trimmed) continue;
-          try {
-            const json = JSON.parse(trimmed);
-            if (json.type === "content_block_delta" && json.delta?.text) {
-              controller.enqueue(sseChunk(json.delta.text));
-              deltasEnqueued++;
-            }
-          } catch {}
+          processLine(line);
         }
       }
 
-      if (deltasEnqueued > 0) return true;
+      if (buf.trim()) {
+        processLine(buf);
+      }
+
+      if (deltasEnqueued > 0) return { ok: true, model: targetModel };
     } catch (err: unknown) {
       errors.push(err instanceof Error ? err.message : "Unknown error");
     }
   }
 
-  return false;
+  return { ok: false, error: errors[0] || "Anthropic request failed" };
 }
 
 async function streamOllama(
@@ -474,14 +502,14 @@ async function streamOllama(
   model: string,
   messages: ChatMessage[],
   controller: ReadableStreamDefaultController<Uint8Array>
-): Promise<boolean> {
+): Promise<StreamAttemptResult> {
   const cleanEndpoint = (endpoint || "http://localhost:11434").replace(/\/+$/, "");
   const isLocalhost =
     cleanEndpoint.toLowerCase().includes("localhost") ||
     cleanEndpoint.toLowerCase().includes("127.0.0.1") ||
     cleanEndpoint.toLowerCase().includes("0.0.0.0");
   if (process.env.VERCEL === "1" && isLocalhost) {
-    return false;
+    return { ok: false, error: "Local Ollama is unreachable from hosted deployment." };
   }
   let installed: string[] = [];
   try {
@@ -502,6 +530,7 @@ async function streamOllama(
     modelsToTry = Array.from(new Set([model, ...OLLAMA_FALLBACK_MODELS])).filter(Boolean);
   }
 
+  let lastErr = "";
   for (const targetModel of modelsToTry) {
     try {
       const res = await fetch(`${cleanEndpoint}/api/chat`, {
@@ -519,12 +548,27 @@ async function streamOllama(
         }),
       });
 
-      if (!res.ok) continue;
+      if (!res.ok) {
+        lastErr = `Ollama HTTP ${res.status}`;
+        continue;
+      }
 
       const reader = res.body!.getReader();
       const decoder = new TextDecoder();
       let buf = "";
       let deltasEnqueued = 0;
+
+      const processLine = (line: string) => {
+        if (!line.trim()) return;
+        try {
+          const json = JSON.parse(line);
+          const delta = json?.message?.content;
+          if (delta) {
+            controller.enqueue(sseChunk(delta));
+            deltasEnqueued++;
+          }
+        } catch {}
+      };
 
       while (true) {
         const { done, value } = await reader.read();
@@ -533,23 +577,64 @@ async function streamOllama(
         const lines = buf.split("\n");
         buf = lines.pop() || "";
         for (const line of lines) {
-          if (!line.trim()) continue;
-          try {
-            const json = JSON.parse(line);
-            const delta = json?.message?.content;
-            if (delta) {
-              controller.enqueue(sseChunk(delta));
-              deltasEnqueued++;
-            }
-          } catch {}
+          processLine(line);
         }
       }
 
-      if (deltasEnqueued > 0) return true;
-    } catch {}
+      if (buf.trim()) {
+        processLine(buf);
+      }
+
+      if (deltasEnqueued > 0) return { ok: true, model: targetModel };
+    } catch (err: unknown) {
+      lastErr = err instanceof Error ? err.message : "Ollama connection failed";
+    }
   }
 
-  return false;
+  return { ok: false, error: lastErr || "Ollama is not responding." };
+}
+
+async function attemptProviderStream(
+  provider: ProviderId,
+  keys: string[],
+  model: string,
+  messages: ChatMessage[],
+  ollamaEndpoint: string,
+  ollamaModel: string,
+  controller: ReadableStreamDefaultController<Uint8Array>
+): Promise<StreamAttemptResult> {
+  if (provider === "groq") {
+    return streamOpenAICompatible(
+      "groq",
+      "https://api.groq.com/openai/v1/chat/completions",
+      keys,
+      model || "llama-3.1-8b-instant",
+      GROQ_FALLBACK_MODELS,
+      messages,
+      controller
+    );
+  }
+  if (provider === "openai") {
+    return streamOpenAICompatible(
+      "openai",
+      "https://api.openai.com/v1/chat/completions",
+      keys,
+      model || "gpt-4o-mini",
+      OPENAI_FALLBACK_MODELS,
+      messages,
+      controller
+    );
+  }
+  if (provider === "gemini") {
+    return streamGemini(keys, model, messages, controller);
+  }
+  if (provider === "anthropic") {
+    return streamAnthropic(keys, model, messages, controller);
+  }
+  if (provider === "ollama") {
+    return streamOllama(ollamaEndpoint, ollamaModel || model, messages, controller);
+  }
+  return { ok: false, error: `Unknown provider "${provider}"` };
 }
 
 export async function POST(req: NextRequest) {
@@ -563,50 +648,87 @@ export async function POST(req: NextRequest) {
     ollamaEndpoint,
     ollamaModel,
     strictProvider = false,
+    fallbackProviders = [],
   } = body;
-  const keysToUse: string[] = (
-    Array.isArray(apiKeys) && apiKeys.length > 0 ? [...apiKeys] : apiKey ? [apiKey] : []
-  ).filter((k): k is string => isUsableApiKey(k));
 
-  // Auto-inject server environment keys if client has not configured any valid keys
-  if (keysToUse.length === 0) {
-    if (provider === "gemini") {
-      const serverKey = process.env.GEMINI_API_KEY || process.env.NEXT_PUBLIC_GEMINI_API_KEY;
-      if (isUsableApiKey(serverKey)) keysToUse.push(serverKey!.trim());
-    } else if (provider === "groq") {
-      const serverKey = process.env.GROQ_API_KEY || process.env.NEXT_PUBLIC_GROQ_API_KEY;
-      if (isUsableApiKey(serverKey)) keysToUse.push(serverKey!.trim());
-    } else if (provider === "openai") {
-      const serverKey = process.env.OPENAI_API_KEY || process.env.NEXT_PUBLIC_OPENAI_API_KEY;
-      if (isUsableApiKey(serverKey)) keysToUse.push(serverKey!.trim());
-    } else if (provider === "anthropic") {
-      const serverKey = process.env.ANTHROPIC_API_KEY;
-      if (isUsableApiKey(serverKey)) keysToUse.push(serverKey!.trim());
+  const resolveKeys = (prov: ProviderId, clientKeys?: string[]): string[] => {
+    const cleaned = (Array.isArray(clientKeys) ? clientKeys : [])
+      .filter((k): k is string => isUsableApiKey(k))
+      .map((k) => k.trim());
+    return Array.from(new Set([...cleaned, ...getServerEnvKeys(prov)]));
+  };
+
+  const primaryClientKeys: string[] = Array.isArray(apiKeys) && apiKeys.length > 0
+    ? apiKeys
+    : apiKey
+    ? [apiKey]
+    : [];
+
+  const attempts: Array<{ provider: ProviderId; model: string; keys: string[] }> = [
+    {
+      provider,
+      model: model || "",
+      keys: resolveKeys(provider, primaryClientKeys),
+    },
+  ];
+
+  if (Array.isArray(fallbackProviders)) {
+    for (const fb of fallbackProviders as FallbackProviderEntry[]) {
+      if (!fb?.provider || fb.provider === provider) continue;
+      const fbKeys = resolveKeys(fb.provider, fb.apiKeys);
+      if (fb.provider === "ollama" || fbKeys.length > 0) {
+        attempts.push({
+          provider: fb.provider,
+          model: fb.model || "",
+          keys: fbKeys,
+        });
+      }
     }
   }
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       try {
+        const failureReasons: string[] = [];
         let streamed = false;
-        if (provider === "groq") {
-          streamed = await streamGroq(keysToUse, model, messages, controller);
-        } else if (provider === "gemini") {
-          streamed = await streamGemini(keysToUse, model, messages, controller);
-        } else if (provider === "openai") {
-          streamed = await streamOpenAI(keysToUse, model, messages, controller);
-        } else if (provider === "anthropic") {
-          streamed = await streamAnthropic(keysToUse, model, messages, controller);
-        } else if (provider === "ollama") {
-          streamed = await streamOllama(ollamaEndpoint || "http://localhost:11434", ollamaModel || model, messages, controller);
-        } else {
-          controller.enqueue(sseError("Unknown provider"));
-          return;
+
+        for (let i = 0; i < attempts.length; i++) {
+          const attempt = attempts[i];
+          const res = await attemptProviderStream(
+            attempt.provider,
+            attempt.keys,
+            attempt.model,
+            messages,
+            ollamaEndpoint || "http://localhost:11434",
+            ollamaModel || attempt.model,
+            controller
+          );
+
+          if (res.ok) {
+            controller.enqueue(
+              sseMeta(
+                attempt.provider,
+                res.model || attempt.model,
+                i > 0 ? provider : undefined
+              )
+            );
+            streamed = true;
+            break;
+          }
+
+          if (res.error) {
+            failureReasons.push(res.error);
+          }
         }
 
         if (!streamed) {
           if (strictProvider) {
-            controller.enqueue(sseError(`Live provider "${provider}" unavailable or missing valid API key.`));
+            const detail = failureReasons.filter(Boolean).join(" | ");
+            controller.enqueue(
+              sseError(
+                detail || `Live provider "${provider}" unavailable or missing valid API key.`
+              )
+            );
           } else {
             const userMsg = getLatestUserMessage(messages);
             controller.enqueue(sseChunk(generateUniversalAcademicResponse(userMsg)));

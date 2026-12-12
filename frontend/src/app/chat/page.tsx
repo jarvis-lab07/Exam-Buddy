@@ -31,7 +31,9 @@ import {
   getActiveProvider,
   getStoredApiKey,
   getStoredApiKeys,
+  getConfiguredFallbackProviders,
   hydrateEncryptedApiKeys,
+  AI_KEYS_UPDATED_EVENT,
   AI_PROVIDERS,
   getOllamaEndpoint,
   getOllamaModel,
@@ -456,7 +458,11 @@ function ChatContent() {
 
     const onUpdate = () => setSubjects(getUserSubjects());
     window.addEventListener("exam_buddy_subjects_updated", onUpdate);
-    return () => window.removeEventListener("exam_buddy_subjects_updated", onUpdate);
+    window.addEventListener(AI_KEYS_UPDATED_EVENT, refreshKeyStatus);
+    return () => {
+      window.removeEventListener("exam_buddy_subjects_updated", onUpdate);
+      window.removeEventListener(AI_KEYS_UPDATED_EVENT, refreshKeyStatus);
+    };
   }, [refreshKeyStatus, user]);
 
   const scrollToBottom = useCallback((smooth = true) => {
@@ -544,12 +550,15 @@ function ChatContent() {
         .slice(-6)
         .map((m) => ({ role: m.role as "user" | "assistant", content: m.content }));
 
+      await hydrateEncryptedApiKeys();
       let provider = getActiveProvider();
       let model = getSelectedModel(provider);
       let apiKeys = getStoredApiKeys(provider);
 
       // Consult AI Gateway Feature Router when policy/auto mode is active
       const routingMode = getRoutingMode();
+      let fallbackProviders: Array<{ provider: AIProvider; model: string; apiKeys: string[] }> = [];
+
       if (routingMode !== "manual") {
         const { primaryModelId, fallbackModelId } = selectModelForFeature("chat");
         const registry = getModelRegistry();
@@ -571,7 +580,31 @@ function ChatContent() {
             apiKeys = routed.keys;
           }
         }
+
+        // Prepare cross-provider fallback chain so if active provider fails (e.g. OpenAI quota/key),
+        // another connected provider (e.g. Gemini) seamlessly answers.
+        const configuredFallbacks = getConfiguredFallbackProviders(provider);
+        const prioritized = [resolveCandidate(primaryMeta), resolveCandidate(fallbackMeta)]
+          .filter((c): c is { p: AIProvider; m: string; keys: string[] } => Boolean(c && c.p !== provider))
+          .map((c) => ({
+            provider: c.p,
+            model: c.m,
+            apiKeys: c.p === "ollama" ? [] : c.keys,
+          }));
+
+        const seenProviders = new Set<AIProvider>([provider]);
+        for (const cand of [...prioritized, ...configuredFallbacks]) {
+          if (!seenProviders.has(cand.provider)) {
+            seenProviders.add(cand.provider);
+            fallbackProviders.push(cand);
+          }
+        }
       }
+
+      const hasAnyConfiguredKey =
+        provider === "ollama" ||
+        apiKeys.length > 0 ||
+        fallbackProviders.some((f) => f.provider === "ollama" || f.apiKeys.length > 0);
 
       const controller = new AbortController();
       abortRef.current = controller;
@@ -579,6 +612,8 @@ function ChatContent() {
       const startTime = Date.now();
       let fullContent = "";
       let hasError = false;
+      let resolvedProvider: AIProvider = provider;
+      let resolvedModel = model;
 
       try {
         const res = await fetch("/api/ai-stream", {
@@ -589,7 +624,8 @@ function ChatContent() {
             provider,
             apiKeys,
             model,
-            strictProvider: apiKeys.length > 0,
+            strictProvider: hasAnyConfiguredKey,
+            fallbackProviders,
             messages: [
               { role: "system", content: systemPrompt },
               ...history,
@@ -619,8 +655,13 @@ function ChatContent() {
             if (!raw || raw === "[DONE]") continue;
             try {
               const json = JSON.parse(raw);
+              if (json.meta) {
+                if (json.meta.provider) resolvedProvider = json.meta.provider as AIProvider;
+                if (json.meta.model) resolvedModel = json.meta.model;
+                continue;
+              }
               if (json.error) {
-                fullContent = `### ⚠️ Could Not Complete Request\n\n**${json.error}**\n\n#### 💡 Troubleshooting:\n- Add **multiple API keys** for the same provider to avoid rate limits\n- Switch to a different provider in the header\n- If using Ollama, run \`ollama serve\` in your terminal`;
+                fullContent = `### ⚠️ Could Not Complete Request\n\n**${json.error}**\n\n#### 💡 Troubleshooting:\n- Check your API key validity, billing/quota, or rate limits in **AI Manager** or the header\n- Add **multiple API keys** for the same provider to avoid rate limits\n- Switch to a different active provider in the header\n- If using Ollama, run \`ollama serve\` in your terminal`;
                 hasError = true;
                 break;
               }
@@ -645,7 +686,10 @@ function ChatContent() {
           if (raw && raw !== "[DONE]") {
             try {
               const json = JSON.parse(raw);
-              if (json.error) {
+              if (json.meta) {
+                if (json.meta.provider) resolvedProvider = json.meta.provider as AIProvider;
+                if (json.meta.model) resolvedModel = json.meta.model;
+              } else if (json.error) {
                 fullContent = `### ⚠️ Could Not Complete Request\n\n**${json.error}**`;
                 hasError = true;
               } else if (json.delta) {
@@ -664,14 +708,14 @@ function ChatContent() {
       }
 
       const latencyMs = Date.now() - startTime;
-      const modelName = `${AI_PROVIDERS[provider]?.name || provider}`;
+      const modelName = `${AI_PROVIDERS[resolvedProvider]?.name || resolvedProvider}`;
       const trimmedFinalContent = fullContent.trim();
 
       logAIResponse(
         {
           requestId: assistantId,
-          provider: provider === "anthropic" ? "gemini" : provider,
-          model,
+          provider: resolvedProvider === "anthropic" ? "gemini" : resolvedProvider,
+          model: resolvedModel,
           text: trimmedFinalContent,
           status: hasError || !trimmedFinalContent ? "error" : "success",
           usage: {
@@ -681,7 +725,7 @@ function ChatContent() {
           },
           latencyMs,
           retryCount: 0,
-          fallbackUsed: provider !== activeProvider,
+          fallbackUsed: resolvedProvider !== activeProvider,
           timestamp: new Date().toISOString(),
         },
         "chat"
