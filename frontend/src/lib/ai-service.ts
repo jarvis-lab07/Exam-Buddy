@@ -27,12 +27,13 @@ export const AI_PROVIDERS: Record<AIProvider, ProviderMeta> = {
   gemini: {
     id: "gemini",
     name: "Google Gemini",
-    defaultModel: "gemini-2.5-flash",
+    defaultModel: "gemini-3.5-flash-lite",
     popularModels: [
+      "gemini-3.5-flash-lite",
+      "gemini-3.5-flash",
       "gemini-2.5-flash",
       "gemini-2.5-pro",
       "gemini-2.0-flash",
-      "gemini-1.5-flash",
     ],
     tagline: "Free tier with 15 RPM • Fast & accurate",
     isFreeTier: true,
@@ -249,7 +250,11 @@ export function getSelectedModel(provider: AIProvider): string {
   if (typeof window === "undefined") return AI_PROVIDERS[provider].defaultModel;
   if (provider === "ollama") return getOllamaModel();
   const stored = localStorage.getItem(`${MODEL_SELECTION_KEY_PREFIX}${provider}`);
-  if (stored && provider === "gemini" && (stored.includes("3.6") || stored === "gemini-1.5-flash")) {
+  if (
+    stored &&
+    provider === "gemini" &&
+    (stored.includes("3.6") || stored === "gemini-1.5-flash" || stored === "gemini-2.5-flash")
+  ) {
     const updated = AI_PROVIDERS.gemini.defaultModel;
     saveSelectedModel("gemini", updated);
     return updated;
@@ -463,7 +468,7 @@ export async function validateApiKey(
           if (res.ok) return { valid: true };
           const data = await res.json().catch(() => ({}));
           lastMessage = data?.error?.message || `HTTP ${res.status}: Invalid Gemini API Key`;
-          if (isModelUnavailableStatus(res.status)) {
+          if (isModelUnavailableStatus(res.status, lastMessage)) {
             console.warn(`[Gemini ${apiVer}] Model ${targetModel} unavailable (${res.status}): ${lastMessage}`);
             continue;
           }

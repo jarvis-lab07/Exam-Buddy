@@ -6,6 +6,7 @@ import {
   OPENAI_FALLBACK_MODELS,
   buildModelsToTry,
   filterValidGeminiModels,
+  sortGeminiDiscoveredModels,
   isModelUnavailableStatus,
 } from "@/lib/ai-model-fallbacks";
 import { generateUniversalAcademicResponse } from "@/lib/universal-academic-engine";
@@ -245,13 +246,13 @@ async function streamGemini(
     parts: [{ text: m.content }],
   }));
 
-  // Clean model name - support gemini-2.5-flash, gemini-2.0-flash, gemini-1.5-flash, etc.
-  let cleanModel = (model || "gemini-2.5-flash").replace(/^models\//, "").trim();
+  // Clean model name - default to current recommended model and auto-upgrade legacy placeholders
+  let cleanModel = (model || "gemini-3.5-flash-lite").replace(/^models\//, "").trim();
   if (!cleanModel || cleanModel.includes("3.6")) {
-    cleanModel = "gemini-2.5-flash";
+    cleanModel = "gemini-3.5-flash-lite";
   }
 
-  // Dynamic model discovery for keys (filtered to valid Gemini chat models)
+  // Dynamic model discovery for keys (filtered & prioritized so newest flash models run first)
   const discoveredModels: string[] = [];
   for (const key of apiKeys) {
     try {
@@ -278,9 +279,12 @@ async function streamGemini(
     } catch {}
   }
 
-  // Put cleanModel & active flash fallbacks first, then discovered models, capped to prevent Edge timeout
-  const baseModelsToTry = buildModelsToTry(cleanModel, GEMINI_FALLBACK_MODELS);
-  const modelsToTry = Array.from(new Set([cleanModel, ...baseModelsToTry, ...discoveredModels])).slice(0, 6);
+  // Prioritize cleanModel, then live-discovered models for this key, then known fallbacks
+  const sortedDiscovered = sortGeminiDiscoveredModels(discoveredModels);
+  const baseFallbacks = buildModelsToTry(cleanModel, GEMINI_FALLBACK_MODELS);
+  const modelsToTry = Array.from(
+    new Set([cleanModel, ...sortedDiscovered, ...baseFallbacks])
+  ).slice(0, 8);
   const invalidKeys = new Set<string>();
 
   for (const targetModel of modelsToTry) {
@@ -326,6 +330,9 @@ async function streamGemini(
             if (isModelUnavailableStatus(res.status, msg)) {
               console.warn(`[Gemini ${apiVer}] Model ${targetModel} unavailable (${res.status}): ${msg}`);
               errors.push(`Model ${targetModel} (${apiVer}): ${msg}`);
+              if (msg.toLowerCase().includes("no longer available")) {
+                break;
+              }
               continue;
             }
             if (isDeadKeyError(res.status, msg) || msg.toLowerCase().includes("api key")) {
