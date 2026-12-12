@@ -5,14 +5,14 @@ export const DEFAULT_FEATURE_POLICIES: FeatureRoutingPolicy[] = [
   {
     featureKey: "chat",
     featureName: "AI Tutor Chat",
-    primaryModelId: "gemini-2.5-flash",
+    primaryModelId: "gemini-3.5-flash-lite",
     fallbackModelId: "gpt-4o-mini",
     autoRoutingEnabled: true,
   },
   {
     featureKey: "lecture_tutor",
     featureName: "YouTube Lecture AI Tutor",
-    primaryModelId: "gemini-2.5-flash",
+    primaryModelId: "gemini-3.5-flash-lite",
     fallbackModelId: "groq-llama-3.3-70b",
     autoRoutingEnabled: true,
   },
@@ -20,41 +20,41 @@ export const DEFAULT_FEATURE_POLICIES: FeatureRoutingPolicy[] = [
     featureKey: "notes",
     featureName: "Lecture & Syllabus Notes Generator",
     primaryModelId: "claude-3-5-sonnet",
-    fallbackModelId: "gemini-2.5-flash",
+    fallbackModelId: "gemini-3.5-flash-lite",
     autoRoutingEnabled: true,
   },
   {
     featureKey: "quiz",
     featureName: "Quiz & MCQ Generator",
     primaryModelId: "groq-llama-3.3-70b",
-    fallbackModelId: "gemini-2.5-flash",
+    fallbackModelId: "gemini-3.5-flash-lite",
     autoRoutingEnabled: true,
   },
   {
     featureKey: "flashcards",
     featureName: "Flashcard Generator",
     primaryModelId: "gpt-4o-mini",
-    fallbackModelId: "gemini-2.5-flash",
+    fallbackModelId: "gemini-3.5-flash-lite",
     autoRoutingEnabled: true,
   },
   {
     featureKey: "translation",
     featureName: "Academic Translator (Hindi/Hinglish)",
     primaryModelId: "groq-mixtral-8x7b",
-    fallbackModelId: "gemini-2.5-flash",
+    fallbackModelId: "gemini-3.5-flash-lite",
     autoRoutingEnabled: true,
   },
   {
     featureKey: "vision",
     featureName: "Diagram & Handwritten Math Vision",
-    primaryModelId: "gemini-2.5-flash",
+    primaryModelId: "gemini-3.5-flash-lite",
     fallbackModelId: "gpt-4o",
     autoRoutingEnabled: true,
   },
   {
     featureKey: "search",
     featureName: "Search Answering & Web RAG",
-    primaryModelId: "gemini-2.5-flash",
+    primaryModelId: "gemini-3.5-flash-lite",
     fallbackModelId: "groq-llama-3.3-70b",
     autoRoutingEnabled: true,
   },
@@ -128,7 +128,7 @@ export function selectModelForFeature(
     if (preferredModel) {
       return {
         primaryModelId: preferredModel.id,
-        fallbackModelId: policy.fallbackModelId || "gemini-2.5-flash",
+        fallbackModelId: policy.fallbackModelId || "gemini-3.5-flash-lite",
       };
     }
   }
@@ -149,7 +149,7 @@ export function selectModelForFeature(
   const fallbackModel = enabledModels.find((m) => m.id === policy.fallbackModelId);
 
   return {
-    primaryModelId: primaryModel ? primaryModel.id : enabledModels[0]?.id || "gemini-2.5-flash",
+    primaryModelId: primaryModel ? primaryModel.id : enabledModels[0]?.id || "gemini-3.5-flash-lite",
     fallbackModelId: fallbackModel ? fallbackModel.id : "gpt-4o-mini",
   };
 }

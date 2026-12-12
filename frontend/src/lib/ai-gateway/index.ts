@@ -206,7 +206,7 @@ export class AIGateway {
 
     // Add any other providers that have stored client keys as cross-provider backups
     const backupDefaults: Array<{ provider: AIProvider; model: string }> = [
-      { provider: "gemini", model: "gemini-2.5-flash" },
+      { provider: "gemini", model: "gemini-3.5-flash-lite" },
       { provider: "groq", model: "llama-3.3-70b-versatile" },
       { provider: "openai", model: "gpt-4o-mini" },
       { provider: "anthropic", model: "claude-3-5-sonnet-20241022" },
@@ -244,8 +244,8 @@ export class AIGateway {
     const provider = this.getProviderForModel(modelId);
     const apiKeys = provider === "ollama" ? [] : getStoredApiKeys(provider);
     let apiModelId = GATEWAY_TO_PROVIDER_MODEL[modelId] || modelId;
-    if (provider === "gemini" && apiModelId === "gemini-1.5-flash") {
-      apiModelId = getSelectedModel("gemini") || "gemini-2.5-flash";
+    if (provider === "gemini" && (apiModelId === "gemini-1.5-flash" || apiModelId === "gemini-2.5-flash")) {
+      apiModelId = getSelectedModel("gemini") || "gemini-3.5-flash-lite";
     }
 
     // Call Next.js API Gateway route for safe server-side provider execution

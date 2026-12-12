@@ -3,6 +3,9 @@ import {
   GROQ_FALLBACK_MODELS,
   OPENAI_FALLBACK_MODELS,
   buildModelsToTry,
+  filterValidGeminiModels,
+  isModelUnavailableStatus,
+  sortGeminiDiscoveredModels,
 } from '@/lib/ai-model-fallbacks';
 import { isUsableApiKey } from '@/lib/rag-embeddings';
 
@@ -54,7 +57,36 @@ async function callGemini(
   temperature: number,
   maxTokens: number
 ): Promise<ServerAICompletionResult | null> {
-  const models = buildModelsToTry(model || 'gemini-2.5-flash', GEMINI_FALLBACK_MODELS).slice(0, 4);
+  const discovered: string[] = [];
+  for (const key of keys) {
+    try {
+      const listRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${key}`,
+        { signal: AbortSignal.timeout(3000) }
+      );
+      if (listRes.ok) {
+        const listData = await listRes.json();
+        const valid = filterValidGeminiModels(
+          (listData.models || [])
+            .filter((m: { supportedGenerationMethods?: string[] }) =>
+              (m.supportedGenerationMethods || []).some((method) =>
+                method.includes('generateContent')
+              )
+            )
+            .map((m: { name: string }) => m.name.replace(/^models\//, ''))
+        );
+        if (valid.length > 0) {
+          discovered.push(...valid);
+          break;
+        }
+      }
+    } catch {}
+  }
+
+  const baseModels = buildModelsToTry(model || 'gemini-3.5-flash-lite', GEMINI_FALLBACK_MODELS);
+  const models = Array.from(
+    new Set([...baseModels.slice(0, 1), ...sortGeminiDiscoveredModels(discovered), ...baseModels])
+  ).slice(0, 6);
   const invalidKeys = new Set<string>();
   for (const targetModel of models) {
     for (const key of keys) {
@@ -74,7 +106,11 @@ async function callGemini(
           }
         );
         if (!res.ok) {
-          if (res.status === 401 || res.status === 403) invalidKeys.add(key);
+          const err = await res.json().catch(() => ({}));
+          const msg = err?.error?.message || '';
+          if (!isModelUnavailableStatus(res.status, msg) && (res.status === 401 || res.status === 403)) {
+            invalidKeys.add(key);
+          }
           continue;
         }
         const json = await res.json();
@@ -258,7 +294,7 @@ export async function completeWithServerAI(
     const keys = Array.from(new Set([...clientKeys, ...getEnvKeys(prov)]));
 
     if (prov === 'gemini' && keys.length > 0) {
-      const res = await callGemini(keys, req.model || 'gemini-2.5-flash', req.systemPrompt, req.userPrompt, temperature, maxTokens);
+      const res = await callGemini(keys, req.model || 'gemini-3.5-flash-lite', req.systemPrompt, req.userPrompt, temperature, maxTokens);
       if (res) return res;
     } else if (prov === 'groq' && keys.length > 0) {
       const res = await callOpenAICompatible(
